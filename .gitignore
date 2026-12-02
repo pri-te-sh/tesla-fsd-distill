@@ -1,0 +1,18 @@
+.venv/
+.env
+__pycache__/
+*.py[cod]
+.DS_Store
+.godot/
+*.mov
+data/
+*.onnx
+*.onnx.data
+*.pt
+
+# Ignore training artifacts except the released FP16 ONNX students & benchmark JSONs
+artifacts/*
+!artifacts/tesla8/
+artifacts/tesla8/*
+!artifacts/tesla8/*_fp16.onnx
+!artifacts/tesla8/*.json

@@ -1,0 +1,42 @@
+{
+  "gt_alpha": 0.85,
+  "student_params": 2111279,
+  "train_seconds": 394.91,
+  "best_epoch": 12,
+  "test_metrics_pytorch": {
+    "loss": 3.2603,
+    "teacher_steer_agreement": 0.48,
+    "teacher_pedal_agreement": 0.355,
+    "teacher_hazard_agreement": 0.765,
+    "teacher_risk_mae": 0.2003,
+    "gt_steer_acc": 0.385,
+    "gt_pedal_acc": 0.585,
+    "gt_steer_angle_mae": 0.167,
+    "per_dataset": {
+      "argoverse2": {
+        "n": 50,
+        "gt_steer_acc": 0.26,
+        "gt_pedal_acc": 0.42,
+        "teacher_hazard_agreement": 0.62
+      },
+      "carla": {
+        "n": 50,
+        "gt_steer_acc": 0.4,
+        "gt_pedal_acc": 0.76,
+        "teacher_hazard_agreement": 0.94
+      },
+      "openscene_nuplan": {
+        "n": 50,
+        "gt_steer_acc": 0.38,
+        "gt_pedal_acc": 0.54,
+        "teacher_hazard_agreement": 0.7
+      },
+      "yaak_l2d": {
+        "n": 50,
+        "gt_steer_acc": 0.5,
+        "gt_pedal_acc": 0.62,
+        "teacher_hazard_agreement": 0.8
+      }
+    }
+  }
+}

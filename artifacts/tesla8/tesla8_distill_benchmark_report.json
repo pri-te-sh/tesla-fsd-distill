@@ -1,0 +1,48 @@
+{
+  "student_params": 2111279,
+  "pytorch_onnx_max_abs_diff": 1.252e-06,
+  "onnx_fp16_cpu": {
+    "file": "artifacts/tesla8/tesla8_distill_fp16.onnx",
+    "size_mb": 4.26,
+    "cpu_median_ms_8cam": 8.13,
+    "cpu_p95_ms_8cam": 9.21,
+    "cpu_fps_8cam": 123.0,
+    "teacher_steer_agreement": 0.67,
+    "teacher_pedal_agreement": 0.625,
+    "teacher_hazard_agreement": 0.805,
+    "teacher_risk_mae": 0.184,
+    "gt_steer_acc": 0.225,
+    "gt_pedal_acc": 0.35,
+    "gt_steer_angle_mae": 0.1858,
+    "per_dataset": {
+      "argoverse2": {
+        "n": 50,
+        "gt_steer_acc": 0.2,
+        "gt_pedal_acc": 0.42,
+        "teacher_hazard_agreement": 0.72
+      },
+      "carla": {
+        "n": 50,
+        "gt_steer_acc": 0.2,
+        "gt_pedal_acc": 0.2,
+        "teacher_hazard_agreement": 0.96
+      },
+      "openscene_nuplan": {
+        "n": 50,
+        "gt_steer_acc": 0.22,
+        "gt_pedal_acc": 0.32,
+        "teacher_hazard_agreement": 0.74
+      },
+      "yaak_l2d": {
+        "n": 50,
+        "gt_steer_acc": 0.28,
+        "gt_pedal_acc": 0.46,
+        "teacher_hazard_agreement": 0.8
+      }
+    }
+  },
+  "onnx_fp16_cpu_1thread": {
+    "cpu_median_ms_8cam": 25.44,
+    "cpu_p95_ms_8cam": 26.01
+  }
+}
