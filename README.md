@@ -311,14 +311,26 @@ To eliminate every millisecond of peripheral overhead around the neural network 
 - **Performance-Core ONNX Runtime (`ort 2.0`):** Configures `AutoDevicePolicy::PreferCPU` + CPU Memory Arena + memory pattern + intra-op spinning (`4.52 ms` median total / `221.2 FPS` in [rust_benchmark.json](artifacts/fsd_v2/rust_benchmark.json)).
 - **100% Standalone Inside Godot:** Pressing `P` in Godot runs FSD v2 natively at **~15–20 Hz with zero Python server process running** (and gracefully falls back to `sim_server.py` if the native library isn't built on another platform, or when `--force-http` is passed).
 
-| 60-Second Closed-Loop Manhattan Eval (`--eval-fsd=60`) | Python HTTP Bridge (`sim_server.py`) | **Native Rust GDExtension (`libfsd_runtime`)** | Delta |
+| 60-Second Closed-Loop Manhattan Eval (`--eval-fsd=60`) | Python HTTP Bridge (`sim_server.py`) | **Native Rust GDExtension (`libfsd_runtime`)** | Performance Gain |
 | :--- | :---: | :---: | :---: |
-| **External Server Process** | Python + HTTP + JPEG + Base64 | **None (100% In-Process)** | Zero IPC |
-| **Peripheral Preprocess Overhead** | ~4.0 ms *(+ Godot JPEG encode)* | **`0.15 ms`** *(LUT zero-copy)* | **~26× faster** |
-| **Mean End-to-End Decision Latency** | 7.60 ms | **`4.72 ms`** | **1.61× faster** |
-| **Live Control Updates in 60s** | 398 calls (`6.6 Hz` effective) | **`904` calls (`15.1 Hz` effective)** | **2.27× denser** |
-| **60s Mean Lane-Centering Error** | 3.20 m *(drifted after turn)* | **`0.40 m`** *(recovered cleanly; `0.01 m` stop #1, `0.26 m` stop #2)* | **8.0× tighter** |
+| **External Server Process** | Python + HTTP + JPEG + Base64 | **None (100% In-Process)** | Eliminated |
+| **Peripheral Preprocess Overhead** | ~4.00 ms *(+ Godot JPEG encode)* | **`0.15 ms`** *(pre-computed LUT, zero-alloc)* | **~26.7× faster** |
+| **Mean End-to-End Decision Latency** | 7.60 ms | **`4.72 ms`** *(4.52 ms standalone / 221.2 FPS)* | **1.61× faster (−37.9%)** |
+| **Effective Live Control Rate (60s)** | 6.6 Hz *(398 updates)* | **`15.1 Hz` *(904 updates)*** | **2.27× denser** |
+| **60s Mean Lane-Centering Error** | 3.20 m *(drifted after turn)* | **`0.40 m`** *(`0.01 m` stop #1, `0.26 m` stop #2)* | **8.0× tighter (−87.5%)** |
 | **Collisions / Min Obstacle Clearance** | 0 / 8.91 m | **`0` / `9.12 m`** | Zero collisions |
+
+#### Full-Stack Performance Progression (Cloud VLM → Native Rust FSD v2)
+
+| Stage / Runtime | Model Size | End-to-End Latency | Throughput | Speedup vs. Cloud VLM | Closed-Loop Driving (Godot 4.7 NYC) |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **Cloud Decision Teacher** (`pplx-decider-v1.3:free`) | Cloud API | 325.8 ms | 3.1 FPS | 1.0× | Too slow for closed-loop control |
+| **Phase 1: 8-Cam Distilled** (`tesla8_hybrid_fp16.onnx`, Python) | 4.26 MB | ~16–25 ms *(8.67 ms pure ORT)* | 115.4 FPS *(pure)* | ~37.6× | Stateless 1-frame; drifted / oscillated |
+| **Phase 3a: FSD v2 Temporal** (`tesla_fsd_v2_fp16.onnx`, Python HTTP) | 4.07 MB | 7.60 ms *(3.53 ms pure ORT)* | 131.6 Hz *(6.6 Hz live)* | ~42.9× | 0 collisions; 0.29 m (40s) / 3.20 m (60s) |
+| **Phase 3b: FSD v2 Temporal** (`tesla_fsd_v2_fp16.onnx`, **Rust GDExt**) | **4.07 MB** | **4.72 ms** *(4.52 ms standalone)* | **221.2 FPS *(15.1 Hz live)*** | **~69.0×** | **0 collisions; 0.40 m lane err across 60s & 2 red-light cycles** |
+
+> [!TIP]
+> **Why Same Weights Drove 8× Straighter in Rust:** Changing the neural weights wasn't the only factor—cutting peripheral IPC/JPEG overhead doubled the closed-loop control frequency (`6.6 Hz → 15.1 Hz`) and eliminated variable frame-to-control lag. In closed-loop vehicle control, tighter phase margin lets Pure Pursuit damp lateral perturbations before they compound across intersections.
 
 ```bash
 # Build & install the native Rust GDExtension for Godot 4.7 (macOS / Linux)
