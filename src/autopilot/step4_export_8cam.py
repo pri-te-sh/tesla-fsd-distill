@@ -88,7 +88,57 @@ def export_fp32_onnx(model: Tesla8CamAutopilotModel, out_path: Path) -> float:
     return max(float(np.max(np.abs(a - b))) for a, b in zip(pt_outs, ort_outs))
 
 
-def compress_weights_fp16_onnx(fp32_path: Path, fp16_path: Path) -> None:
+def stamp_onnx_metadata(
+    model: onnx.ModelProto,
+    *,
+    model_name: str,
+    gt_alpha: float | None = None,
+    n_params: int | None = None,
+) -> None:
+    """Embed author, repository, architecture, and license attribution inside the ONNX graph."""
+    model.producer_name = "Pritesh Bhavsar (pri-te-sh)"
+    model.domain = "github.com/pri-te-sh/tesla-fsd-distill"
+    alpha_str = f"alpha={gt_alpha}" if gt_alpha is not None else "distilled"
+    model.doc_string = (
+        f"{model_name} — 8-camera surround-vision driving decision student ({alpha_str}) "
+        "by Pritesh Bhavsar (https://github.com/pri-te-sh/tesla-fsd-distill). "
+        "Trained for non-commercial research (weights: CC-BY-NC-SA-4.0; code: MIT)."
+    )
+    meta = {
+        "model_name": model_name,
+        "author": "Pritesh Bhavsar",
+        "github_handle": "pri-te-sh",
+        "repository": "https://github.com/pri-te-sh/tesla-fsd-distill",
+        "license": "CC-BY-NC-SA-4.0 (weights); MIT (code)",
+        "architecture": (
+            f"Tesla8CamAutopilotModel (MobileNetV3-Small shared 8-cam backbone, "
+            f"{n_params:,} params)"
+            if n_params is not None
+            else "Tesla8CamAutopilotModel (MobileNetV3-Small shared 8-cam backbone)"
+        ),
+        "teacher_model": "perplexity/pplx-decider-v1.3:free",
+        "datasets": "Argoverse 2, Yaak L2D, OpenScene/nuPlan Mini, CARLA Autopilot",
+    }
+    if gt_alpha is not None:
+        meta["distillation_gt_alpha"] = str(gt_alpha)
+    existing = {p.key: p for p in model.metadata_props}
+    for k, v in meta.items():
+        if k in existing:
+            existing[k].value = v
+        else:
+            p = model.metadata_props.add()
+            p.key = k
+            p.value = v
+
+
+def compress_weights_fp16_onnx(
+    fp32_path: Path,
+    fp16_path: Path,
+    *,
+    model_name: str | None = None,
+    gt_alpha: float | None = None,
+    n_params: int | None = None,
+) -> None:
     model = onnx.load(str(fp32_path))
     new_inits = []
     cast_nodes = []
@@ -104,6 +154,12 @@ def compress_weights_fp16_onnx(fp32_path: Path, fp16_path: Path) -> None:
     model.graph.initializer.extend(new_inits)
     for idx, node in enumerate(cast_nodes):
         model.graph.node.insert(idx, node)
+    stamp_onnx_metadata(
+        model,
+        model_name=model_name or fp16_path.stem,
+        gt_alpha=gt_alpha,
+        n_params=n_params,
+    )
     onnx.checker.check_model(model)
     onnx.save(model, str(fp16_path))
 
@@ -215,7 +271,13 @@ def main() -> None:
     fp16_path = args.out_dir / f"{args.prefix}_fp16.onnx"
 
     max_diff = export_fp32_onnx(model, fp32_path)
-    compress_weights_fp16_onnx(fp32_path, fp16_path)
+    compress_weights_fp16_onnx(
+        fp32_path,
+        fp16_path,
+        model_name=fp16_path.stem,
+        gt_alpha=ckpt.get("gt_alpha"),
+        n_params=n_params,
+    )
 
     fp16_def = eval_and_benchmark(fp16_path, test_recs, num_threads=0)
     fp16_1t = eval_and_benchmark(fp16_path, test_recs, num_threads=1)

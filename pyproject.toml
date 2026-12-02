@@ -2,6 +2,7 @@
 name = "decision-vision-llm"
 version = "0.1.0"
 description = "Tesla-style multi-camera vision driving decision model distilled into lightweight CPU ONNX"
+authors = [{ name = "Pritesh Bhavsar" }]
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
 dependencies = [

@@ -12,6 +12,7 @@
   <a href="https://onnxruntime.ai/"><img src="https://img.shields.io/badge/ONNX_Runtime-CPU_>115_FPS-005CED?logo=onnx&logoColor=white" alt="ONNX Runtime >115 FPS" /></a>
   <a href="https://godotengine.org/"><img src="https://img.shields.io/badge/Godot-4.7_Simulator-478CBF?logo=godotengine&logoColor=white" alt="Godot 4.7" /></a>
   <a href="#2-student-architecture--fp16-onnx-compression"><img src="https://img.shields.io/badge/FP16_ONNX-4.26_MB_(2.11M_params)-10B981" alt="4.26 MB FP16 ONNX" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT_(Code)_%2F_CC--BY--NC--SA--4.0_(Weights)-6366F1" alt="License" /></a>
 </p>
 
 > [!NOTE]
@@ -351,3 +352,40 @@ This is an active research sandbox with several exciting directions to push furt
 - **Sim-to-Real / Real-to-Sim Domain Gap:** The student is trained primarily on real-world urban dashcams (75% real, 25% CARLA) and evaluated zero-shot in Godot's PBR Manhattan world. Using the simulator's built-in **`K` key 9-Camera + IMU Recorder** to run **DAgger** (Dataset Aggregation) rounds will close this gap directly.
 - **Scaling Data & Spatial Fusion:** Expanding beyond 1,000 frames and replacing flat channel concatenation with lightweight cross-view attention or Bird's-Eye-View (BEV) tokens while staying under ~15 ms on CPU.
 - **INT8 Post-Training Quantization:** Quantizing activations and weights to INT8 (`onnxruntime.quantization`) could push single-thread CPU latency below 10 ms for embedded ARM / edge boards.
+
+---
+
+## Model Card, Author & Citation
+
+### Model Card
+
+| Field | Details |
+| :--- | :--- |
+| **Author** | **Pritesh Bhavsar** ([@pri-te-sh](https://github.com/pri-te-sh)) |
+| **Released Models** | [`tesla8_distill_fp16.onnx`](artifacts/tesla8/tesla8_distill_fp16.onnx) ($\alpha = 0.0$, Pure KD) & [`tesla8_hybrid_fp16.onnx`](artifacts/tesla8/tesla8_hybrid_fp16.onnx) ($\alpha = 0.85$, Hybrid KD + Telemetry) |
+| **Architecture** | `Tesla8CamAutopilotModel` — Shared `MobileNetV3-Small` 8-camera backbone + 4,608→256 fusion neck + 5 decision/control heads (`2,111,279` params, `4.26 MB` FP16 ONNX) |
+| **Embedded ONNX Metadata** | Author, handle (`pri-te-sh`), repository URL, distillation $\alpha$, teacher model, datasets, and license are stamped directly inside `producer_name`, `domain`, `doc_string`, and `metadata_props` of every `.onnx` artifact |
+| **Teacher Model** | `perplexity/pplx-decider-v1.3:free` via OpenRouter Decisions API (with local Ollama `d1-omni:600m` fallback) |
+| **Training Data** | 1,000 unified 8-camera frames across **Argoverse 2** (CC BY-NC-SA 4.0), **OpenScene / nuPlan Mini** (CC BY-NC-SA 4.0), **Yaak L2D**, and **CARLA Autopilot** |
+| **Intended Use** | Simulation research, edge-CPU multi-camera vision experiments, and knowledge-distillation benchmarking. **Not intended for real-world vehicle deployment or safety-critical control.** |
+| **License** | **MIT** for source code and simulator scripts ([LICENSE](LICENSE)); **CC BY-NC-SA 4.0** (non-commercial research) for the pre-trained `.onnx` model weights |
+
+You can inspect the embedded metadata directly from either `.onnx` file:
+
+```bash
+uv run python -c "import onnx; m = onnx.load('artifacts/tesla8/tesla8_hybrid_fp16.onnx'); print(m.producer_name, '|', {p.key: p.value for p in m.metadata_props})"
+```
+
+### Citation
+
+If you build on this experiment, simulator, or distilled 8-camera models, please cite:
+
+```bibtex
+@misc{bhavsar2026teslafsddistill,
+  author       = {Pritesh Bhavsar},
+  title        = {tesla-fsd-distill: Multi-Camera Vision-Language Decision Distillation into a Lightweight CPU ONNX Student},
+  year         = {2026},
+  howpublished = {\url{https://github.com/pri-te-sh/tesla-fsd-distill}},
+  note         = {Unofficial 8-camera surround-vision distillation experiment and Godot 4.7 NYC simulator}
+}
+```
