@@ -1,0 +1,11 @@
+{
+  "avg_speed_kmh": 22.0,
+  "collisions": 0,
+  "distance_driven_m": 366.8,
+  "duration_s": 60.0,
+  "inference_calls": 398,
+  "mean_bridge_latency_ms": 7.6,
+  "mean_lane_error_m": 3.2,
+  "min_obstacle_clearance_m": 8.91,
+  "model": "tesla_fsd_v2_fp16.onnx"
+}

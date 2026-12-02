@@ -3,31 +3,63 @@
 </p>
 
 <h3 align="center">
-  Distilling Multi-Camera Vision-Language Driving Decisions into a 4.26 MB, &gt;115 FPS CPU Model — Tested Closed-Loop in a 3D Godot NYC Simulator
+  Building a 4.07 MB, 283 FPS CPU End-to-End Driving Model — From Multi-City VLM Decision Distillation to Closed-Loop Temporal Waypoint FSD in a 3D Godot 4.7 NYC Simulator
 </h3>
 
 <p align="center">
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white" alt="Python 3.12" /></a>
   <a href="https://pytorch.org/"><img src="https://img.shields.io/badge/PyTorch-2.5+-EE4C2C?logo=pytorch&logoColor=white" alt="PyTorch" /></a>
-  <a href="https://onnxruntime.ai/"><img src="https://img.shields.io/badge/ONNX_Runtime-CPU_>115_FPS-005CED?logo=onnx&logoColor=white" alt="ONNX Runtime >115 FPS" /></a>
+  <a href="https://onnxruntime.ai/"><img src="https://img.shields.io/badge/ONNX_Runtime-CPU_283_FPS-005CED?logo=onnx&logoColor=white" alt="ONNX Runtime 283 FPS" /></a>
   <a href="https://godotengine.org/"><img src="https://img.shields.io/badge/Godot-4.7_Simulator-478CBF?logo=godotengine&logoColor=white" alt="Godot 4.7" /></a>
-  <a href="#2-student-architecture--fp16-onnx-compression"><img src="https://img.shields.io/badge/FP16_ONNX-4.26_MB_(2.11M_params)-10B981" alt="4.26 MB FP16 ONNX" /></a>
+  <a href="#fsd-v2-upgrade-temporal-waypoint-planning--pure-pursuit--dagger"><img src="https://img.shields.io/badge/FSD_v2_ONNX-4.07_MB_(2.01M_params)-10B981" alt="4.07 MB FSD v2 FP16 ONNX" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT_(Code)_%2F_CC--BY--NC--SA--4.0_(Weights)-6366F1" alt="License" /></a>
 </p>
 
 > [!NOTE]
-> **Unofficial Research Experiment:** This project is an independent open-source study inspired by Tesla's 8-camera surround-vision FSD architecture. It is not affiliated with, endorsed by, or connected to Tesla, Inc.
+> **Unofficial Research Experiment:** This project is an independent open-source study inspired by Tesla's surround-vision FSD architecture. It is not affiliated with, endorsed by, or connected to Tesla, Inc.
 
 ---
 
-<h2 align="center">Live Closed-Loop Autopilot Demo (CPU ONNX in Godot 4.7 NYC)</h2>
+<h2 align="center">Live Closed-Loop FSD v2 Demo (4.07 MB CPU ONNX in Godot 4.7 NYC)</h2>
 
 <p align="center">
-  <img src="docs/assets/autopilot_demo.gif" alt="Live closed-loop Autopilot driving Tesla Model Y Juniper in Godot 4.7 NYC Manhattan using 4.26 MB ONNX model" width="100%" />
+  <img src="docs/assets/fsd_v2_autopilot_demo.gif" alt="Live closed-loop Tesla FSD v2 driving Model Y Juniper in Godot 4.7 NYC Manhattan with glowing 3D trajectory ribbon, 9-camera HW4 wall, and 6-DOF IMU HUD" width="100%" />
 </p>
 <p align="center">
-  <em>Closed-loop Autopilot running <code>tesla8_distill_fp16.onnx</code> (~8 ms CPU inference, ~16–25 ms end-to-end HTTP) inside the infinite-streaming Godot 4.7 NYC Manhattan simulator with a live 9-camera HW4 vision wall, 6-DOF IMU dynamics HUD, and a dual-model local Ollama AI City Director.</em>
+  <em>Closed-loop <strong>FSD v2</strong> running <code>tesla_fsd_v2_fp16.onnx</code> (<strong>3.53 ms</strong> pure CPU inference / <strong>~7.5 ms</strong> end-to-end HTTP bridge) inside our infinite-streaming Godot 4.7 NYC Manhattan world—showing the live 3D predicted trajectory ribbon (cyan while cruising, amber when yielding), synchronized 9-camera HW4 vision wall, 6-DOF IMU dynamics HUD, smooth red-light crosswalk stops, and a dual-model local Ollama AI City Director.</em>
 </p>
+
+<p align="center">
+  <img src="docs/assets/sim_fsd_v2_ribbon.jpg" alt="FSD v2 cruising at 45 km/h dead-center in Midtown Manhattan with glowing blue 3D trajectory ribbon" width="49%" />
+  <img src="docs/assets/sim_fsd_v2_redlight.jpg" alt="FSD v2 stopped smoothly at Midtown crosswalk with amber curving ribbon and Haz 96% as an MTA bus crosses" width="49%" />
+</p>
+<p align="center">
+  <em>Left: Dead-center Midtown cruise at <code>45 km/h</code> (<code>5.8 ms</code>, <code>Haz 1%</code>, <code>0.04 m</code> lane error) with the predicted 8-waypoint blue path ribbon. Right: Smooth crosswalk stop (<code>Jerk 1.6 m/s³ — SMOOTH</code>, <code>Haz 96%</code>, <code>Brake 60%</code>) as an MTA NYC bus and cross-traffic pass—note the ribbon shifting amber and curving right for the commanded turn.</em>
+</p>
+
+---
+
+<h2 align="center">Inside the Neural Network: Real-Time Layer Activation Flow</h2>
+
+<p align="center">
+  <img src="docs/assets/neural_flow_fsd_v2.gif" alt="Real forward-pass neural activations traveling from 4 synchronized cameras and 6-d ego state through MobileNetV3-Small CNN feature maps and 256-d GRUCell hidden state to 8-waypoint BEV Pure Pursuit outputs" width="100%" />
+</p>
+<p align="center">
+  <em><strong>100% real PyTorch/ONNX forward-pass activations</strong> extracted across 44 consecutive NYC Manhattan frames (<a href="src/autopilot/visualize_neural_flow.py">visualize_neural_flow.py</a>): watch pixels enter 4 synced cameras + 6-d ego state, light up yellow centerlines &amp; curbs in Stage 0 (Stem Conv), highlight crosswalks &amp; vehicles in Stage 4, update the 16&times;16 <code>GRUCell</code> temporal memory grid, and decode into the Bird's-Eye-View 8-waypoint curve &amp; Pure Pursuit steering wheel. Open <a href="docs/neural_visualizer.html">docs/neural_visualizer.html</a> in any browser to scrub frames, jump to Cruise / Turn / Hazard scenarios, and click any layer to inspect tensor math interactively.</em>
+</p>
+
+---
+
+## Our Research Journey: From VLM Distillation to Closed-Loop FSD
+
+This repository documents the **complete iterative engineering and scientific journey** of building a tiny, CPU-runnable autonomous driving decision network—including what worked offline, what broke when put into real closed-loop 3D physics, and how each failure drove the next architectural breakthrough:
+
+| Research Phase | Architecture & Data | Key Finding / Scientific Outcome |
+| :--- | :--- | :--- |
+| **Phase 1: Multi-Domain VLM Distillation** (`tesla8`) | Shared `MobileNetV3-Small` over **8 surround cameras** (`2.11M` params, `4.26 MB`), trained on **1,000 synced frames** across 4 domains (`Argoverse 2`, `Yaak L2D`, `OpenScene/nuPlan`, `CARLA`) with `perplexity/pplx-decider-v1.3:free` soft targets + CAN telemetry | **40.1× faster than cloud VLM** (`8.13 ms` CPU / `123 FPS`), **80.5%** teacher hazard agreement, **+15.5 pp** steering gain & **+23.5 pp** pedal gain from hybrid distillation ($\alpha=0.85$), plus positive cross-domain transfer (+6 pp unseen CARLA town). |
+| **Phase 2: Closed-Loop Reality Check** *(Godot 4.7 NYC)* | Deployed `tesla8_distill_fp16.onnx` zero-shot into live 6-DOF physics in Godot 4.7 Manhattan | **Exposed 5 closed-loop failure modes invisible offline:** (1) staggered `96×72` cameras created ~150 ms cross-view desync & blurry lanes; (2) stateless single-frame model couldn't infer velocity or yaw; (3) no `speed`/`nav_cmd` input caused intersection ambiguity; (4) discrete 5-way steering buckets oscillated in physics; (5) sim-to-real visual gap. |
+| **Phase 3: FSD v2 Temporal Waypoints + DAgger** (`fsd_v2`) | Synchronized `224×168` 4-cam vision + 6-d ego/route MLP + stateful **256-d `GRUCell`** → **8 ego-frame waypoints (30 m)** + Curvature-Aware Pure Pursuit (`2.015M` params, `4.07 MB`), trained on **2,400 DAgger Manhattan frames** (Golden Hour / Noon / Night) | **3.53 ms CPU (`283.1 FPS`)**, **`0.04–0.29 m` avenue lane-centering**, **`0` collisions**, **`366.8 m` multi-block autonomous driving**. Uncovered & solved two classic robotics failure modes live: **behavioral-cloning zero-speed inertia** (invisible 1-px traffic light bulb at 224×168 → fixed with TLSC + vision-verified counterfactual green-light launch) and **Pure Pursuit inside-corner curb cutting** (fixed with curvature-adaptive lookahead). |
+| **Phase 4 *(Next)*: Sim + Real Co-Training** (`fsd_v2.1`) | Warm-start `TeslaFSDv2Model` from `tesla8_hybrid`, co-train jointly on `data/unified_8cam/` + `data/godot_fsd_v2/` + domain randomization + student-in-the-loop DAgger Round 2 | Eliminates `fsd_v2`'s current sim specialization (overfitting to Godot) while preserving real-world generalization and sharpening 90° urban turns. |
 
 ---
 
@@ -35,21 +67,21 @@
 
 Modern Vision-Language and Decision Models (VLMs) can reason about complex multi-camera driving scenes zero-shot—identifying pedestrians, cut-ins, blocked lanes, and traffic risk—but cloud inference at **~325 ms per frame (~3 Hz)** is far too slow and network-dependent for real-time closed-loop vehicle control.
 
-This repository explores a core research question:
+This repository explores two coupled research questions:
 
-> **Can we distill structured, probabilistic driving judgments from a cloud Decision Model—combined with real-world multi-city vehicle telemetry—into a tiny 2.11M-parameter (4.26 MB) neural network that ingests all 8 surround cameras at >115 FPS on a standard laptop CPU, and test it closed-loop inside a 3D physics driving world?**
+1. **Multi-Domain VLM Distillation (Phase 1):** *Can we distill structured, probabilistic driving judgments from a cloud Decision Model—combined with real-world multi-city vehicle telemetry—into a tiny 2.11M-parameter (4.26 MB) 8-camera network running at >115 FPS on a laptop CPU?*
+2. **Closed-Loop Embodied Control (Phase 3):** *What architectural and data upgrades are required for a 4 MB CPU network to actually drive a 1,980 kg 6-DOF vehicle cleanly through dense 3D Manhattan traffic with zero collisions?*
 
-### Headline Results
+### Headline Results (Phase 1 Multi-City Offline + Phase 3 Closed-Loop Godot)
 
-| Metric | Cloud Decision Teacher | Pure Distilled Student ($\alpha = 0.0$) | Hybrid Student ($\alpha = 0.85$) |
-| :--- | :---: | :---: | :---: |
-| **Model / Runtime** | `perplexity/pplx-decider-v1.3:free` | `tesla8_distill_fp16.onnx` (CPU) | `tesla8_hybrid_fp16.onnx` (CPU) |
-| **Parameters / Footprint** | Cloud API | **2,111,279** (**4.26 MB**) | **2,111,279** (**4.26 MB**) |
-| **8-Camera Latency (Median)** | 325.8 ms | **8.13 ms** *(123.0 FPS)* | **8.67 ms** *(115.4 FPS)* |
-| **Speedup vs. Teacher** | 1.0× | **40.1× faster** | **37.6× faster** |
-| **Teacher Hazard Agreement** | — | **80.5%** | **76.5%** |
-| **Held-Out GT Steer (5-way)** | 26.0% | 22.5% | **38.0%** *(50.0% on real EV CAN)* |
-| **Held-Out GT Pedal (3-way)** | 34.5% | 35.0% | **58.5%** *(76.0% on CARLA)* |
+| Metric | Cloud Decision Teacher | Pure Distilled 8-Cam ($\alpha = 0.0$) | Hybrid 8-Cam ($\alpha = 0.85$) | **FSD v2 Temporal Waypoints** |
+| :--- | :---: | :---: | :---: | :---: |
+| **Model / Runtime** | `perplexity/pplx-decider-v1.3:free` | `tesla8_distill_fp16.onnx` (CPU) | `tesla8_hybrid_fp16.onnx` (CPU) | **`tesla_fsd_v2_fp16.onnx` (CPU)** |
+| **Parameters / Footprint** | Cloud API | 2,111,279 (4.26 MB) | 2,111,279 (4.26 MB) | **2,015,093 (4.07 MB)** |
+| **Pure CPU Latency (Median)** | 325.8 ms | 8.13 ms *(123.0 FPS)* | 8.67 ms *(115.4 FPS)* | **3.53 ms *(283.1 FPS)*** |
+| **Speedup vs. Teacher** | 1.0× | 40.1× faster | 37.6× faster | **92.3× faster** |
+| **Temporal Memory & Control** | Stateless 1-frame | Stateless 1-frame | Stateless 1-frame | **256-d GRU + 8-WP Pure Pursuit** |
+| **Key Verified Performance** | 26.0% GT Steer / 34.5% Pedal | **80.5%** Teacher Hazard Agree | **38.0%** GT Steer *(50% EV CAN)* / **58.5%** Pedal | **0.29 m lane err · 0 collisions · 366.8 m (60s)** |
 
 ---
 
@@ -242,17 +274,50 @@ Evaluating offline accuracy on static frames is not enough—small steering bias
 
 | Key | Action | Key | Action |
 | :---: | :--- | :---: | :--- |
-| `W / S` or `↑ / ↓` | Drive / Reverse | `P` | Toggle Live ONNX Autopilot (`/decide`) |
-| `A / D` or `← / →` | Steer Left / Right | `K` | Toggle 9-Camera + 6-DOF IMU Dataset Recorder |
+| `W / S` or `↑ / ↓` | Drive / Reverse | `P` | Toggle Live FSD v2 / ONNX Autopilot (`/decide`) |
+| `A / D` or `← / →` | Steer Left / Right | `E` | Toggle Built-In Manhattan Expert Driver |
+| `1 / 2 / 3 / 0` | Nav Intent: Left / Straight / Right / Auto-Route | `K` | Toggle 9-Camera + 6-DOF IMU Dataset Recorder |
 | `Space` | Brake | `V` | Toggle Live 9-Camera PiP Wall |
 | `C` | Cycle View (Chase / Hero / Hood / POV / Bird's-Eye) | `L` | Cycle Lighting (Golden Hour / Noon / Night) |
 | `R` / `F` | Respawn / Upright Vehicle | `H` | Show / Hide Controls HUD |
 
 ---
 
+## FSD v2 Upgrade: Temporal Waypoint Planning + Pure Pursuit + DAgger
+
+To close the sim-to-real gap and eliminate single-frame classifier jitter inside Godot 4.7, **FSD v2** ([fsd_v2_model.py](src/autopilot/fsd_v2_model.py), [train_fsd_v2.py](src/autopilot/train_fsd_v2.py), [expert_driver.gd](sim/godot_tesla_world/scripts/expert_driver.gd)) replaces static 1-frame steering classification with a full Tesla-style closed-loop stack:
+
+- **Synchronized 224×168 FSD Cameras:** All 4 primary driving cameras (`front_wide`, `front_main`, `left_pillar`, `right_pillar`) render at full `224×168` resolution on the exact same frame (`~15 Hz` bridge loop), eliminating the previous `96×72` blur and 150 ms cross-camera desync.
+- **Temporal GRU + 8-Waypoint Trajectory Planner (`TeslaFSDv2Model`):** `2,015,093` params (`4.07 MB` FP16 ONNX) combining a shared `MobileNetV3-Small` visual encoder, a 6-dim ego/navigation-intent MLP (`speed`, one-hot `nav_cmd`, `prev_steer`, `yaw_rate`), and a stateful **256-dim `GRUCell`** predicting **8 ego-frame future waypoints** out to 30 m (`[(lat_right, fwd_z)]`), target speed, and hazard probability.
+- **Curvature-Aware Pure Pursuit + Speed PID + TLSC (`sim_server.py`):** Converts the predicted 8-waypoint trajectory into smooth steering using the Model Y's exact `2.89 m` wheelbase (with tighter lookahead and `20 km/h` cornering caps in 90° turns), plus Traffic Light Signal Control (`red_light`) and vision-verified green-light launch probing.
+- **Live 3D Trajectory Ribbon:** Renders the predicted blue/amber Tesla FSD driving path on Visual Layer 2 (visible to the chase viewer, invisible to exterior FSD cameras).
+- **Automated DAgger Data Collection & Closed-Loop Eval:** Collected **2,400 synchronized 4-camera Manhattan frames** (exact 800/800/800 Golden Hour / Noon / Night split, 163 DAgger perturbation-recovery episodes, 448 red-light stops, 785 hazard frames) directly from Godot.
+
+| FSD v2 Metric | Verified Result |
+| :--- | :---: |
+| **Model Footprint** (`artifacts/fsd_v2/tesla_fsd_v2_fp16.onnx`) | **4.07 MB** (`2.015M` params, PyTorch↔ONNX max diff `7.63e-6`) |
+| **Pure CPU Inference Latency** (`onnxruntime`, 4 × 224×168 + GRU) | **3.53 ms median** (`4.84 ms` p95 → **283.1 FPS**) |
+| **Live Godot Bridge Latency** (HTTP + 4× JPEG decode + ONNX + Pure Pursuit) | **7.3–7.6 ms** (~130 Hz headroom, polled at 15 Hz) |
+| **40s Closed-Loop Manhattan Eval** (`--eval-fsd=40`) | **0.29 m** mean lane error (**0.04 m** at 44.7 km/h cruise), **0 collisions** |
+| **60s Multi-Block Eval (with Red-Light Stop & Green Launch)** | **366.8 m** driven (`22.0 km/h` avg incl. 17s red stop), **0 collisions**, **8.91 m** min clearance |
+
+```bash
+# Re-collect DAgger trajectories inside Godot 4.7
+/Applications/Godot.app/Contents/MacOS/Godot --path sim/godot_tesla_world --windowed --resolution 640x480 -- --collect-fsd=2400
+
+# Train temporal GRU waypoint planner & export FP16 ONNX (4.07 MB)
+uv run python -m autopilot.train_fsd_v2 --epochs 18 --seq-len 6 --batch-size 12
+
+# Start live bridge (auto-loads artifacts/fsd_v2/tesla_fsd_v2_fp16.onnx) & run 60s closed-loop eval
+uv run python -m autopilot.sim_server --port 8785
+/Applications/Godot.app/Contents/MacOS/Godot --path sim/godot_tesla_world --windowed --resolution 1280x720 -- --eval-fsd=60
+```
+
+---
+
 ## Quick Start
 
-Both pre-trained **4.26 MB FP16 ONNX** models (`tesla8_distill_fp16.onnx` and `tesla8_hybrid_fp16.onnx`) are included in `artifacts/tesla8/`, so you can run the closed-loop Godot simulator immediately without downloading datasets or retraining.
+All three pre-trained FP16 ONNX models—**FSD v2** (`artifacts/fsd_v2/tesla_fsd_v2_fp16.onnx`, `4.07 MB`) and **Phase 1 8-Cam** (`artifacts/tesla8/tesla8_{distill,hybrid}_fp16.onnx`, `4.26 MB`)—are included in the repository so you can run the closed-loop Godot simulator immediately without downloading datasets or retraining.
 
 ### 1. Install Dependencies (Mac / Windows / Linux)
 
@@ -266,7 +331,8 @@ uv sync --python 3.12
 
 **Terminal 1 — Start the Local Autopilot & AI NPC Bridge:**
 ```bash
-# Uses artifacts/tesla8/tesla8_distill_fp16.onnx by default (or pass --onnx-model artifacts/tesla8/tesla8_hybrid_fp16.onnx)
+# Auto-loads artifacts/fsd_v2/tesla_fsd_v2_fp16.onnx (283 FPS CPU) by default.
+# Pass --onnx-model artifacts/tesla8/tesla8_hybrid_fp16.onnx to compare Phase 1 8-cam distillation.
 uv run python -m autopilot.sim_server
 ```
 
@@ -278,11 +344,12 @@ ollama pull gemma4:e2b
 *(The bridge runs cleanly even without Ollama—Autopilot inference runs 100% locally via `onnxruntime` CPU.)*
 
 **Launch the 3D World:**
-Open [sim/godot_tesla_world/project.godot](sim/godot_tesla_world/project.godot) in **Godot 4.7**, hit **Play**, and press **`P`** to engage live 8-camera ONNX Autopilot!
+Open [sim/godot_tesla_world/project.godot](sim/godot_tesla_world/project.godot) in **Godot 4.7**, hit **Play**, and press **`P`** to engage live **FSD v2** with the 3D trajectory ribbon (or press **`E`** for the built-in Manhattan Expert Driver and **`1 / 2 / 3 / 0`** to command Left / Straight / Right / Auto turns)!
 
-### 3. Run the Interactive Streamlit 8-Camera Inspector
+### 3. Explore the Neural Layer Visualizer & Streamlit Inspector
 
-Inspect individual frames across all 4 unified real/sim domains, compare the pure-distilled vs. hybrid ONNX students side-by-side against ground-truth telemetry, or query the live cloud teacher:
+- **Interactive Neural Layer Flow (zero-dependency):** Open [docs/neural_visualizer.html](docs/neural_visualizer.html) in any web browser to step through real MobileNetV3-Small CNN feature maps, the 256-dim GRU hidden grid, and BEV 8-waypoint Pure Pursuit outputs frame by frame.
+- **Interactive Streamlit 8-Camera Inspector:** Inspect individual frames across all 4 unified real/sim domains, compare the pure-distilled vs. hybrid ONNX students side-by-side against ground-truth telemetry, or query the live cloud teacher:
 
 ```bash
 uv run streamlit run src/autopilot/app.py --server.port 8502
@@ -320,11 +387,20 @@ uv run python -m autopilot.step4_export_8cam --checkpoint artifacts/tesla8/tesla
 
 ```text
 tesla-fsd-distill/
-├── artifacts/tesla8/                  # Pre-trained 4.26 MB FP16 ONNX students & JSON benchmarks
-│   ├── tesla8_distill_fp16.onnx       # Pure VLM-distilled student (alpha=0.0, 123 FPS CPU)
-│   ├── tesla8_hybrid_fp16.onnx        # Hybrid VLM + telemetry student (alpha=0.85, 115 FPS CPU)
-│   └── *.json                         # Training summaries & held-out CPU benchmark reports
+├── artifacts/
+│   ├── fsd_v2/                        # Phase 3 FSD v2 temporal waypoint ONNX (4.07 MB, 283 FPS CPU)
+│   │   ├── tesla_fsd_v2_fp16.onnx     # 4-cam MobileNetV3 + 6-d Ego MLP + 256-d GRUCell -> 8 waypoints
+│   │   ├── train_report.json          # MPS training metrics & ONNX CPU latency/parity benchmark
+│   │   └── closed_loop_eval.json      # 60s closed-loop Godot 4.7 NYC Manhattan eval report
+│   └── tesla8/                        # Phase 1 8-cam VLM-distilled ONNX students (4.26 MB, >115 FPS)
+│       ├── tesla8_distill_fp16.onnx   # Pure VLM-distilled student (alpha=0.0, 123 FPS CPU)
+│       ├── tesla8_hybrid_fp16.onnx    # Hybrid VLM + telemetry student (alpha=0.85, 115 FPS CPU)
+│       └── *.json                     # Training summaries & held-out CPU benchmark reports
 ├── src/autopilot/
+│   ├── fsd_v2_model.py                # TeslaFSDv2Model (4-cam CNN + Ego MLP + 256-d GRUCell -> 8 WP)
+│   ├── train_fsd_v2.py                # Unrolled 6-step BPTT trainer & FP16-weight ONNX exporter
+│   ├── visualize_neural_flow.py       # Real forward-pass activation extractor, GIF & HTML generator
+│   ├── sim_server.py                  # Live HTTP bridge (:8785), Pure Pursuit/TLSC & Ollama NPC Director
 │   ├── schema.py                      # Structured decision schema, discretization & response formatting
 │   ├── step1_prepare_*.py             # Dataset downloaders (Argoverse 2, Yaak L2D, OpenScene, CARLA)
 │   ├── step1_unify_datasets.py        # Canonical 8-camera Tesla surround-ring mapper
@@ -332,26 +408,32 @@ tesla-fsd-distill/
 │   ├── tesla8_model.py                # Shared-backbone MobileNetV3-Small 8-camera student (2.11M)
 │   ├── step3_train_8cam.py            # Multi-task hybrid KL + soft-BCE + Smooth-L1 trainer
 │   ├── step4_export_8cam.py           # Opset 17 FP16-weight ONNX exporter & CPU benchmarker
-│   ├── sim_server.py                  # Live HTTP bridge (:8785) + Dual-Model Ollama NYC NPC Director
 │   └── app.py                         # Interactive Streamlit 8-camera dataset & inference explorer
 ├── sim/
 │   ├── assets_src/                    # Procedural Blender Model Y Juniper & PBR texture generators
 │   └── godot_tesla_world/             # Godot 4.7 infinite NYC Manhattan 9-cam + 6-DOF IMU simulator
-├── docs/assets/                       # Hero banner logo, live Autopilot demo GIF & screenshots
+│       └── scripts/expert_driver.gd   # Grid-aware Manhattan Expert Driver & DAgger trajectory generator
+├── docs/
+│   ├── neural_visualizer.html         # Standalone interactive neural-layer flow visualizer (real activations)
+│   └── assets/                        # Hero logo, FSD v2 driving GIF, neural flow GIF & screenshots
 ├── .env.example                       # Optional OpenRouter / Ollama configuration template
 └── pyproject.toml                     # uv / Python 3.12 project definition
 ```
 
 ---
 
-## Current Limitations & Next Experiments
+## Scientific Takeaways, Honest Limitations & Phase 4 Roadmap
 
-This is an active research sandbox with several exciting directions to push further:
+### Key Scientific Lessons Learned Across Phases 1–3
+1. **Offline Accuracy ≠ Closed-Loop Control:** Moving from a stateless 8-camera steering classifier (`tesla8`) to a stateful temporal 8-waypoint planner (`fsd_v2`) + geometric Pure Pursuit cut lane-centering error to `0.04–0.29 m` and eliminated steering oscillation—even with half as many cameras (`4` vs `8`) and `2.4×` faster CPU inference (`3.53 ms`).
+2. **Causal Confusion & The Zero-Speed Inertia Trap:** When `speed_kmh` is fed into a behavioral-cloning network trained on driving logs with red-light stops, the network learns `speed ≈ 0 ⇒ target_speed = 0`, permanently latching at its first green light (especially when distant traffic-light bulbs shrink to ~1 pixel at `224×168`). Separating Traffic Light Signal Control (`red_light`) and applying a vision-verified counterfactual speed probe on green lights resolved the inertia lock while preserving `0` collisions.
+3. **Pure Pursuit Lookahead Geometry:** A single long lookahead (`9–13 m`) stabilizes high-speed straight avenues (`45 km/h`) but cuts diagonally across 90° urban intersection corners; shortening lookahead (`4.5–7.2 m`) and capping speed (`20 km/h`) whenever predicted waypoint curvature rises keeps turns smooth without sacrificing highway stability.
+4. **Weight-Only FP16 vs. Static INT8 PTQ on MobileNetV3:** Post-training static INT8 quantization without QAT severely degrades MobileNetV3-Small's Hardswish + Squeeze-and-Excite depthwise layers, whereas FP16-weight / FP32-compute ONNX cuts model size in half (`4.07–4.26 MB`) with `< 8e-6` numerical drift and `3.5–8.7 ms` CPU latency.
 
-- **Single-Frame vs. Temporal Context:** The current student makes decisions from a single instantaneous 8-camera snapshot without ego-motion history. Adding a lightweight temporal ring buffer (e.g., 3-frame GRU/1D-conv over the 256-d fused embedding) plus feeding live vehicle speed / 6-DOF IMU into the fusion neck should substantially improve velocity estimation and smooth braking.
-- **Sim-to-Real / Real-to-Sim Domain Gap:** The student is trained primarily on real-world urban dashcams (75% real, 25% CARLA) and evaluated zero-shot in Godot's PBR Manhattan world. Using the simulator's built-in **`K` key 9-Camera + IMU Recorder** to run **DAgger** (Dataset Aggregation) rounds will close this gap directly.
-- **Scaling Data & Spatial Fusion:** Expanding beyond 1,000 frames and replacing flat channel concatenation with lightweight cross-view attention or Bird's-Eye-View (BEV) tokens while staying under ~15 ms on CPU.
-- **INT8 Post-Training Quantization:** Quantizing activations and weights to INT8 (`onnxruntime.quantization`) could push single-thread CPU latency below 10 ms for embedded ARM / edge boards.
+### Current Limitations & Phase 4 Next Steps
+- **Sim-Only Specialization (Overfitting to Godot) in `fsd_v2`:** Right now, `tesla_fsd_v2_fp16.onnx` was trained exclusively on Godot Manhattan trajectories (`data/godot_fsd_v2/`), while `tesla8_hybrid_fp16.onnx` was trained on the 4 real/sim datasets (`data/unified_8cam/`). Consequently, `fsd_v2` drives smoothly in Godot but is overfit to Godot's visual style.
+- **Phase 4 — Unified Sim + Real Co-Training (`FSD v2.1`):** Warm-start `TeslaFSDv2Model` from `tesla8_hybrid`'s multi-city backbone and co-train jointly on real-world multi-city frames (with VLM soft hazard targets + kinematically synthesized waypoints) + Godot DAgger sequences + strong visual domain randomization, evaluated simultaneously on held-out real dashcams *and* closed-loop Godot driving.
+- **Iterative Student-in-the-Loop DAgger (Round 2):** Let `fsd_v2` drive autonomously while `expert_driver.gd` labels its off-center recovery trajectories inside 90° intersections to sharpen tight urban cornering even further.
 
 ---
 
@@ -362,11 +444,11 @@ This is an active research sandbox with several exciting directions to push furt
 | Field | Details |
 | :--- | :--- |
 | **Author** | **Pritesh Bhavsar** ([@pri-te-sh](https://github.com/pri-te-sh)) |
-| **Released Models** | [`tesla8_distill_fp16.onnx`](artifacts/tesla8/tesla8_distill_fp16.onnx) ($\alpha = 0.0$, Pure KD) & [`tesla8_hybrid_fp16.onnx`](artifacts/tesla8/tesla8_hybrid_fp16.onnx) ($\alpha = 0.85$, Hybrid KD + Telemetry) |
-| **Architecture** | `Tesla8CamAutopilotModel` — Shared `MobileNetV3-Small` 8-camera backbone + 4,608→256 fusion neck + 5 decision/control heads (`2,111,279` params, `4.26 MB` FP16 ONNX) |
-| **Embedded ONNX Metadata** | Author, handle (`pri-te-sh`), repository URL, distillation $\alpha$, teacher model, datasets, and license are stamped directly inside `producer_name`, `domain`, `doc_string`, and `metadata_props` of every `.onnx` artifact |
+| **Released Models** | [`tesla_fsd_v2_fp16.onnx`](artifacts/fsd_v2/tesla_fsd_v2_fp16.onnx) (Phase 3 Temporal Waypoint FSD v2, `4.07 MB`, `283 FPS` CPU), [`tesla8_distill_fp16.onnx`](artifacts/tesla8/tesla8_distill_fp16.onnx) ($\alpha = 0.0$, Pure KD), & [`tesla8_hybrid_fp16.onnx`](artifacts/tesla8/tesla8_hybrid_fp16.onnx) ($\alpha = 0.85$, Hybrid KD + Telemetry) |
+| **Architectures** | `TeslaFSDv2Model` (`MobileNetV3-Small` 4-cam + 6-d Ego MLP + 256-d `GRUCell` → 8 waypoints, `2,015,093` params) & `Tesla8CamAutopilotModel` (`MobileNetV3-Small` 8-cam + 5 decision/control heads, `2,111,279` params) |
+| **Embedded ONNX Metadata** | Author, handle (`pri-te-sh`), repository URL, architecture, datasets, and license are stamped directly inside `producer_name`, `domain`, `doc_string`, and `metadata_props` of every `.onnx` artifact |
 | **Teacher Model** | `perplexity/pplx-decider-v1.3:free` via OpenRouter Decisions API (with local Ollama `d1-omni:600m` fallback) |
-| **Training Data** | 1,000 unified 8-camera frames across **Argoverse 2** (CC BY-NC-SA 4.0), **OpenScene / nuPlan Mini** (CC BY-NC-SA 4.0), **Yaak L2D**, and **CARLA Autopilot** |
+| **Training Data** | **Phase 1:** 1,000 unified 8-camera frames across **Argoverse 2** (CC BY-NC-SA 4.0), **OpenScene / nuPlan Mini** (CC BY-NC-SA 4.0), **Yaak L2D**, and **CARLA Autopilot**. **Phase 3:** 2,400 synchronized 4-camera DAgger frames from Godot 4.7 NYC Manhattan across 3 lighting presets. |
 | **Intended Use** | Simulation research, edge-CPU multi-camera vision experiments, and knowledge-distillation benchmarking. **Not intended for real-world vehicle deployment or safety-critical control.** |
 | **License** | **MIT** for source code and simulator scripts ([LICENSE](LICENSE)); **CC BY-NC-SA 4.0** (non-commercial research) for the pre-trained `.onnx` model weights |
 

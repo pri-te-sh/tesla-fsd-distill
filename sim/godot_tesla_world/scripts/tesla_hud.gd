@@ -113,7 +113,8 @@ func _build_ui() -> void:
 	keys_lbl.text = (
 		"W/S or ↑/↓ : Drive / Reverse   |   A/D or ←/→ : Steer   |   Space : Brake\n"
 		+ "C : View   |   V : Toggle 9-Cams   |   L : Lighting   |   H : Help\n"
-		+ "P : Autopilot   |   K : Record 9-Cam+IMU   |   R : Respawn   |   F : Flip"
+		+ "P : Neural FSD v2   |   E : Expert Driver   |   1/2/3/0 : Nav (L/S/R/Auto)\n"
+		+ "K : Record 9-Cam+IMU   |   R : Respawn   |   F : Flip"
 	)
 	keys_lbl.add_theme_font_size_override("font_size", 11)
 	keys_lbl.add_theme_color_override("font_color", Color(0.72, 0.79, 0.88))
@@ -401,9 +402,12 @@ func _process(_delta: float) -> void:
 	if car.autopilot_enabled:
 		_mode_badge.text = "● %s" % car.autopilot_status
 		_mode_badge.add_theme_color_override("font_color", Color(0.28, 0.68, 1.0))
+	elif car.expert_enabled:
+		_mode_badge.text = "● %s" % car.autopilot_status
+		_mode_badge.add_theme_color_override("font_color", Color(0.24, 0.92, 0.56))
 	else:
 		_mode_badge.text = "● %s" % car.autopilot_status
-		_mode_badge.add_theme_color_override("font_color", Color(0.32, 0.86, 0.56))
+		_mode_badge.add_theme_color_override("font_color", Color(0.72, 0.80, 0.90))
 
 	if car.recording_enabled:
 		_rec_badge.text = "● REC (%d)" % car.recorded_frames
@@ -475,11 +479,15 @@ func _process(_delta: float) -> void:
 		var st_ch: String = str(ans.get("steering", {}).get("choice", "?"))
 		var pd_ch: String = str(ans.get("pedal", {}).get("choice", "?"))
 		var haz: float = float(ans.get("hazard", {}).get("noul", 0.0)) * 100.0
-		var rsk: float = float(ans.get("risk", {}).get("score", 0.0))
+		var tgt_kmh: float = float(car.last_decision.get("target_speed_kmh", 0.0))
 		var c_str: float = float(ctrl.get("steer", 0.0))
 		var c_thr: float = float(ctrl.get("throttle", 0.0)) * 100.0
 		var c_brk: float = float(ctrl.get("brake", 0.0)) * 100.0
-		_decision_label.text = "%s (%.1fms): %s | %s | Haz %.0f%% | Risk %.2f\nCmd: Steer %+.2f | Thr %.0f%% | Brk %.0f%%" % [
-			str(car.last_decision.get("model", "tesla8")),
-			car.last_latency_ms, st_ch, pd_ch, haz, rsk, c_str, c_thr, c_brk
+		var nav_str: String = "AUTO"
+		if car.expert != null:
+			var nc: int = car.expert.next_nav_cmd
+			nav_str = "← LEFT" if nc < 0 else ("→ RIGHT" if nc > 0 else "↑ STRAIGHT")
+		_decision_label.text = "%s (%.1fms) | Nav: %s | Tgt: %.0f km/h\n%s | %s | Haz %.0f%% | Steer %+.2f Thr %.0f%% Brk %.0f%%" % [
+			str(car.last_decision.get("model", "fsd_v2")),
+			car.last_latency_ms, nav_str, tgt_kmh, st_ch, pd_ch, haz, c_str, c_thr, c_brk
 		]

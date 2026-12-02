@@ -20,6 +20,7 @@ import argparse
 import base64
 import io
 import json
+import math
 import os
 import threading
 import time
@@ -33,12 +34,21 @@ import onnxruntime as ort
 from dotenv import load_dotenv
 from PIL import Image
 
+from autopilot.fsd_v2_model import (
+    FSD_IMG_H,
+    FSD_IMG_W,
+    FSD_V2_CAMERAS,
+    GRU_HIDDEN_DIM,
+    encode_ego_state,
+)
 from autopilot.model import IMAGE_SIZE, IMAGENET_MEAN, IMAGENET_STD
 from autopilot.schema import (
     CAMERA_NAMES,
     PEDAL_CLASSES,
     STEERING_CLASSES,
     build_driving_questions,
+    discretize_pedal,
+    discretize_steering,
     expected_steer_from_probs,
     format_autopilot_decision,
 )
@@ -46,6 +56,7 @@ from autopilot.step1_unify_datasets import TESLA_8_CAMERAS
 from autopilot.step2_teacher_label import CAMERA_LABELS, parse_decision_answers
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+FSD_V2_DIR = PROJECT_ROOT / "artifacts" / "fsd_v2"
 ARTIFACTS_DIR = PROJECT_ROOT / "artifacts" / "autopilot"
 TESLA8_DIR = PROJECT_ROOT / "artifacts" / "tesla8"
 
@@ -91,13 +102,18 @@ def ollama_headers() -> dict[str, str]:
     return headers
 
 
-def preprocess_cams(cam_images: dict[str, Image.Image], cam_order: list[str]) -> np.ndarray:
+def preprocess_cams(
+    cam_images: dict[str, Image.Image],
+    cam_order: list[str],
+    height: int = IMAGE_SIZE,
+    width: int = IMAGE_SIZE,
+) -> np.ndarray:
     mean = np.asarray(IMAGENET_MEAN, dtype=np.float32)
     std = np.asarray(IMAGENET_STD, dtype=np.float32)
     arrs = []
     for cam in cam_order:
         img = cam_images[cam].convert("RGB").resize(
-            (IMAGE_SIZE, IMAGE_SIZE), Image.Resampling.BILINEAR
+            (width, height), Image.Resampling.BILINEAR
         )
         arr = (np.asarray(img, dtype=np.float32) / 255.0 - mean) / std
         arrs.append(np.transpose(arr, (2, 0, 1)))
@@ -336,11 +352,18 @@ class LocalDualAINPCDirector:
 
 
 class AutopilotEngine:
+    WHEELBASE_M: float = 2.89
+    MAX_STEER_RAD: float = 0.48
+
     def __init__(self, backend: str, model_path: Path | None, teacher_model: str) -> None:
         self.backend = backend
         self.teacher_model = teacher_model
         self.session: ort.InferenceSession | None = None
         self.num_cameras = 4
+        self.is_fsd_v2 = False
+        self._gru_lock = threading.Lock()
+        self._gru_hidden = np.zeros((1, GRU_HIDDEN_DIM), dtype=np.float32)
+        self._fsd_call_count = 0
         self.model_name = "demo-cruise"
         self.questions = build_driving_questions()
 
@@ -360,6 +383,8 @@ class AutopilotEngine:
             self.session = ort.InferenceSession(
                 str(model_path), sess_options=opts, providers=["CPUExecutionProvider"]
             )
+            input_names = [inp.name for inp in self.session.get_inputs()]
+            self.is_fsd_v2 = ("ego_state" in input_names and "hidden_in" in input_names)
             in_shape = self.session.get_inputs()[0].shape
             if len(in_shape) >= 2 and isinstance(in_shape[1], int):
                 self.num_cameras = int(in_shape[1])
@@ -368,6 +393,73 @@ class AutopilotEngine:
             self.model_name = teacher_model
         else:
             self.model_name = "demo-lane-cruise"
+
+    @classmethod
+    def _pure_pursuit_and_pid(
+        cls,
+        speed_kmh: float,
+        waypoints: np.ndarray,
+        target_speed_mps: float,
+        hazard_prob: float,
+        aux_ctrl: tuple[float, float, float],
+        red_light: bool = False,
+    ) -> tuple[float, float, float]:
+        """Convert predicted 8-waypoint ego trajectory + target speed into smooth Tesla controls."""
+        speed_mps = max(0.0, speed_kmh / 3.6)
+
+        # 1. Curvature-aware Pure Pursuit steering on predicted 8-waypoint path
+        # Shorten lookahead during 90° turns so the car hugs the intersection arc instead of cutting curbs!
+        curve_mag = max(abs(float(waypoints[2][0])), abs(float(waypoints[3][0])) * 0.75)
+        is_turning = curve_mag > 1.4
+        if is_turning:
+            lookahead_m = max(4.5, min(7.2, 4.5 + 0.25 * speed_mps))
+        else:
+            lookahead_m = max(5.5, min(13.0, 5.5 + 0.40 * speed_mps))
+
+        target_wp = waypoints[1]
+        for wp in waypoints:
+            if math.hypot(float(wp[0]), float(wp[1])) >= lookahead_m:
+                target_wp = wp
+                break
+        lat_right = float(target_wp[0])
+        fwd_z = max(1.0, float(target_wp[1]))
+        ld2 = max(lat_right * lat_right + fwd_z * fwd_z, 1.0)
+        kappa = (2.0 * lat_right) / ld2
+        wheel_rad = math.atan(cls.WHEELBASE_M * kappa)
+        pp_steer = max(-1.0, min(1.0, wheel_rad / cls.MAX_STEER_RAD))
+
+        # Trust Pure Pursuit waypoint geometry (85%) with light auxiliary steer damping (15%)
+        steer = max(-1.0, min(1.0, 0.85 * pp_steer + 0.15 * aux_ctrl[0]))
+
+        # 2. Longitudinal Speed PID (TLSC red-light hold + curvature speed cap + hazard safety)
+        eff_target = float(max(0.0, min(14.0, target_speed_mps)))
+        if red_light:
+            eff_target = 0.0
+        elif is_turning:
+            eff_target = min(eff_target, 5.6)  # ~20 km/h crisp Manhattan cornering
+        if hazard_prob >= 0.90 and aux_ctrl[2] >= 0.52:
+            eff_target = min(eff_target, 0.0)
+        elif hazard_prob >= 0.80 and aux_ctrl[2] >= 0.35:
+            eff_target = min(eff_target, 3.0)
+
+        err_v = eff_target - speed_mps
+        # Crisp stop hold on red light or when planner asks to stop
+        if red_light:
+            if speed_mps < 1.2:
+                return (steer, 0.0, 0.60)
+            return (steer, 0.0, max(0.28, min(0.85, 0.22 + speed_mps * 0.07)))
+        if eff_target <= 0.45 and speed_mps < 1.0 and aux_ctrl[1] < 0.22:
+            return (steer, 0.0, 0.58)
+        if err_v < -0.60 or (aux_ctrl[2] >= 0.50 and aux_ctrl[2] > aux_ctrl[1] + 0.25):
+            brk = max(0.16, min(0.95, max((-err_v) * 0.25, aux_ctrl[2] * 0.85)))
+            return (steer, 0.0, brk)
+        # Smooth launch & cruise
+        if err_v > 0.12 and eff_target > 0.55:
+            thr = max(0.22, min(0.85, 0.22 + err_v * 0.14))
+            return (steer, thr, 0.0)
+        if speed_mps < 0.5 and aux_ctrl[1] > aux_ctrl[2] + 0.10 and hazard_prob < 0.82:
+            return (steer, max(0.26, min(0.65, aux_ctrl[1])), 0.0)
+        return (steer, 0.0, 0.0)
 
     @staticmethod
     def _decode_drivable_controls(
@@ -416,19 +508,34 @@ class AutopilotEngine:
         return (steer, thr_cmd, 0.0)
 
     def decide(
-        self, speed_kmh: float, cams_b64: dict[str, str], imu: dict[str, Any] | None = None
+        self,
+        speed_kmh: float,
+        cams_b64: dict[str, str],
+        imu: dict[str, Any] | None = None,
+        nav_cmd: int = 0,
+        prev_steer: float = 0.0,
+        yaw_rate_dps: float = 0.0,
+        reset_hidden: bool = False,
+        red_light: bool = False,
     ) -> dict[str, Any]:
         t0 = time.perf_counter()
 
-        # Map Godot's 8 exterior Juniper cameras onto canonical TESLA_8_CAMERAS + 4-cam slots
+        # Map Godot's exterior Juniper cameras onto FSD v2 / TESLA_8_CAMERAS / 4-cam slots
         front_c = cams_b64.get("front_center") or cams_b64.get("front") or cams_b64.get("front_main", "")
         front_w = cams_b64.get("front_wide") or front_c
+        front_m = cams_b64.get("front_main") or front_c
         left_p = cams_b64.get("left_pillar") or cams_b64.get("front_left") or front_w
         right_p = cams_b64.get("right_pillar") or cams_b64.get("front_right") or front_w
         left_r = cams_b64.get("left_repeater") or cams_b64.get("rear_left") or left_p
         right_r = cams_b64.get("right_repeater") or cams_b64.get("rear_right") or right_p
         rear_c = cams_b64.get("rear_center") or cams_b64.get("rear", "")
 
+        cam_map_fsd_v2 = {
+            "front_wide": front_w,
+            "front_main": front_m,
+            "left_pillar": left_p,
+            "right_pillar": right_p,
+        }
         cam_map_8 = {
             "front_center": front_c,
             "front_left": left_p,
@@ -446,7 +553,71 @@ class AutopilotEngine:
             "rear": rear_c,
         }
 
-        if self.backend == "onnx" and self.session is not None:
+        if self.backend == "onnx" and self.session is not None and self.is_fsd_v2:
+            cam_imgs = {
+                c: Image.open(io.BytesIO(base64.b64decode(cam_map_fsd_v2[c]))).convert("RGB")
+                for c in FSD_V2_CAMERAS
+            }
+            x = preprocess_cams(cam_imgs, FSD_V2_CAMERAS, height=FSD_IMG_H, width=FSD_IMG_W)
+            # When stopped at a GREEN light (red_light=False), use a counterfactual 16 km/h ego-speed
+            # probe with zeroed GRU inertia so the cameras decide purely from visual road clearance
+            # whether to launch (launches cleanly when clear; stays stopped if a car/ped blocks!).
+            probe_launch = (not red_light) and (speed_kmh < 2.5)
+            ego_vec = np.asarray(
+                [
+                    encode_ego_state(
+                        16.0 if probe_launch else speed_kmh, nav_cmd, prev_steer, yaw_rate_dps
+                    )
+                ],
+                dtype=np.float32,
+            )
+            with self._gru_lock:
+                if reset_hidden or probe_launch:
+                    self._gru_hidden = np.zeros((1, GRU_HIDDEN_DIM), dtype=np.float32)
+                h_in = self._gru_hidden
+                wps, tgt_spd, haz_l, aux_ctrl, h_out = self.session.run(
+                    None, {"images": x, "ego_state": ego_vec, "hidden_in": h_in}
+                )
+                # Gently decay GRU memory while stationary so green-light launches never lock at 0 km/h
+                self._gru_hidden = h_out * (0.86 if speed_kmh < 1.5 else 1.0)
+
+            wps_arr = wps[0]  # [8, 2]
+            tgt_mps = float(tgt_spd[0, 0])
+            h_prob = sigmoid(float(haz_l[0, 0]))
+            aux = (float(aux_ctrl[0, 0]), float(aux_ctrl[0, 1]), float(aux_ctrl[0, 2]))
+            steer, thr, brk = self._pure_pursuit_and_pid(
+                speed_kmh, wps_arr, tgt_mps, h_prob, aux, red_light=red_light
+            )
+            self._fsd_call_count += 1
+            if self._fsd_call_count % 25 == 1:
+                print(
+                    f"[FSD #{self._fsd_call_count:04d}] spd={speed_kmh:4.1f}km/h nav={nav_cmd:+d} "
+                    f"tgt={tgt_mps*3.6:4.1f}km/h haz={h_prob:.2f} "
+                    f"aux=({aux[0]:+.2f},{aux[1]:.2f},{aux[2]:.2f}) "
+                    f"cmd=({steer:+.2f},{thr:.2f},{brk:.2f}) wp1=({wps_arr[1,0]:+.2f},{wps_arr[1,1]:.1f})"
+                )
+
+            s_choice = discretize_steering(steer)
+            p_choice = discretize_pedal(thr, brk)
+            s_probs = [0.75 if c == s_choice else 0.0625 for c in STEERING_CLASSES]
+            p_probs = [0.80 if c == p_choice else 0.10 for c in PEDAL_CLASSES]
+            r_probs = (
+                [0.10, 0.25, 0.65]
+                if h_prob >= 0.6
+                else ([0.35, 0.50, 0.15] if h_prob >= 0.25 else [0.85, 0.12, 0.03])
+            )
+            res = format_autopilot_decision(
+                model_name=self.model_name,
+                steering_probs=s_probs,
+                pedal_probs=p_probs,
+                hazard_prob=h_prob,
+                risk_probs=r_probs,
+                controls=(steer, thr, brk),
+            )
+            res["waypoints"] = [[round(float(p[0]), 3), round(float(p[1]), 3)] for p in wps_arr]
+            res["target_speed_kmh"] = round(tgt_mps * 3.6, 1)
+            res["num_cameras"] = len(FSD_V2_CAMERAS)
+        elif self.backend == "onnx" and self.session is not None:
             if self.num_cameras == 8:
                 order = TESLA_8_CAMERAS
                 src_map = cam_map_8
@@ -599,6 +770,11 @@ def make_handler(engine: AutopilotEngine, director: LocalDualAINPCDirector):
                         speed_kmh=float(payload.get("speed_kmh", 0.0)),
                         cams_b64=payload["cameras_b64"],
                         imu=payload.get("imu"),
+                        nav_cmd=int(payload.get("nav_cmd", 0)),
+                        prev_steer=float(payload.get("prev_steer", 0.0)),
+                        yaw_rate_dps=float(payload.get("yaw_rate_dps", 0.0)),
+                        reset_hidden=bool(payload.get("reset_hidden", False)),
+                        red_light=bool(payload.get("red_light", False)),
                     )
                     self._send_json(200, res)
                 elif self.path == "/npc_director":
@@ -616,14 +792,15 @@ def make_handler(engine: AutopilotEngine, director: LocalDualAINPCDirector):
 
 
 def find_default_onnx() -> Path | None:
-    # Prefer the 8-camera Tesla distilled ONNX student first!
+    # Prefer the temporal waypoint FSD v2 model trained on Godot DAgger trajectories first!
     for candidate in (
-        TESLA8_DIR / "tesla8_distill_fp16.onnx",
+        FSD_V2_DIR / "tesla_fsd_v2_fp16.onnx",
+        FSD_V2_DIR / "tesla_fsd_v2_fp32.onnx",
         TESLA8_DIR / "tesla8_hybrid_fp16.onnx",
+        TESLA8_DIR / "tesla8_distill_fp16.onnx",
         TESLA8_DIR / "tesla8_distill_fp32.onnx",
+        ARTIFACTS_DIR / "autopilot_4cam_hybrid_fp16.onnx",
         ARTIFACTS_DIR / "autopilot_4cam_fp16.onnx",
-        ARTIFACTS_DIR / "autopilot_student_fp16.onnx",
-        ARTIFACTS_DIR / "autopilot_4cam_fp32.onnx",
     ):
         if candidate.exists():
             return candidate

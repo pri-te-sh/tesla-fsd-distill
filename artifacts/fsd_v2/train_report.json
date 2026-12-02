@@ -1,0 +1,23 @@
+{
+  "params": 2015093,
+  "train_frames": 2040,
+  "val_frames": 360,
+  "train_seconds": 886.7,
+  "best_epoch": 4,
+  "val_metrics": {
+    "loss": 2.5455,
+    "wp_lat_mae_m": 0.91,
+    "spd_mae_mps": 1.3136,
+    "steer_mae": 0.0942,
+    "haz_acc": 0.8694
+  },
+  "onnx": {
+    "fp32_file": "artifacts/fsd_v2/tesla_fsd_v2_fp32.onnx",
+    "fp16_file": "artifacts/fsd_v2/tesla_fsd_v2_fp16.onnx",
+    "fp16_size_mb": 4.07,
+    "pytorch_onnx_max_diff": 7.629e-06,
+    "cpu_median_ms": 3.53,
+    "cpu_p95_ms": 4.84,
+    "cpu_fps": 283.1
+  }
+}

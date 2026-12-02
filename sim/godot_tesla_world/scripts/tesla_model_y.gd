@@ -12,6 +12,7 @@ class_name TeslaModelY
 ##  - Live HTTP Autopilot bridge (P key) & 9-Camera + IMU Dataset Recorder (K key)
 
 const MODEL_Y_SCENE = preload("res://assets/models/tesla_model_y_juniper.glb")
+const ExpertDriverScript = preload("res://scripts/expert_driver.gd")
 
 const CAMERA_NAMES: Array[String] = [
 	"front_main",
@@ -24,7 +25,14 @@ const CAMERA_NAMES: Array[String] = [
 	"rear",
 	"cabin",
 ]
+const FSD_CAMERAS: Array[String] = [
+	"front_wide",
+	"front_main",
+	"left_pillar",
+	"right_pillar",
+]
 const CAM_CAPTURE_SIZE := Vector2i(128, 96)
+const FSD_CAPTURE_SIZE := Vector2i(224, 168)
 const GRAVITY: float = 9.80665
 
 @export var max_engine_force: float = 7400.0
@@ -81,6 +89,7 @@ var _imu_ready: bool = false
 
 # --- Autopilot Bridge State ---
 var autopilot_enabled: bool = false
+var expert_enabled: bool = false
 var autopilot_status: String = "MANUAL"
 var last_decision: Dictionary = {}
 var last_latency_ms: float = 0.0
@@ -90,6 +99,32 @@ var _ap_timer: float = 0.0
 var _ap_steer_cmd: float = 0.0
 var _ap_throttle_cmd: float = 0.0
 var _ap_brake_cmd: float = 0.0
+var _ap_reset_hidden: bool = true
+var _ap_predicted_wps: Array[Vector2] = []
+var _ap_hazard_prob: float = 0.0
+
+# --- Expert Manhattan Driver & DAgger / Eval Modes ---
+var expert: ExpertDriver = null
+var _last_expert_info: Dictionary = {}
+var _fsd_ribbon_mesh: ImmediateMesh = null
+var _fsd_ribbon_mat: StandardMaterial3D = null
+var _fsd_ribbon_inst: MeshInstance3D = null
+
+var _cli_collect_target: int = 0
+var _cli_collect_seq_id: int = 0
+var _cli_eval_duration_s: float = 0.0
+var _cli_eval_elapsed_s: float = 0.0
+var _cli_eval_dist_m: float = 0.0
+var _cli_eval_prev_pos: Vector3 = Vector3.ZERO
+var _cli_eval_lane_err_sum: float = 0.0
+var _cli_eval_samples: int = 0
+var _cli_eval_latencies: Array[float] = []
+var _cli_eval_collisions: int = 0
+var _cli_eval_col_cd: float = 0.0
+var _cli_eval_min_obs_m: float = 99.0
+var _cli_demo_dir: String = ""
+var _cli_demo_timer: float = 0.0
+var _cli_demo_idx: int = 0
 
 # --- Dataset Recorder State ---
 var recording_enabled: bool = false
@@ -97,6 +132,7 @@ var recorded_frames: int = 0
 var _rec_timer: float = 0.0
 var _rec_run_id: String = ""
 var _rec_dir: String = ""
+var _fsd_v2_dir: String = ""
 
 # --- 9 Autopilot Cameras (staggered for locked 60 FPS; V key toggles live PiP feeds!) ---
 var live_cameras_enabled: bool = true
@@ -124,6 +160,12 @@ var _smooth_cam_look: Vector3 = Vector3.ZERO
 # Physics-safe teleport flags (applied inside _integrate_forces)
 var _pending_reset_spawn: bool = false
 var _pending_upright_inplace: bool = false
+var _pending_custom_teleport: bool = false
+var _pending_teleport_xform: Transform3D = Transform3D.IDENTITY
+var _need_expert_resync: bool = false
+var _consecutive_stopped_recorded: int = 0
+var _skipped_stationary_gap: bool = false
+var _post_teleport_skip: int = 0
 
 var _headlights: Array[SpotLight3D] = []
 
@@ -144,8 +186,11 @@ func _ready() -> void:
 	_build_headlight_beams()
 	_build_nine_tesla_cameras()
 	_build_viewer_camera()
+	_build_fsd_path_ribbon()
 	_setup_autopilot_http()
 	_setup_recorder_dir()
+	_setup_expert_driver()
+	_parse_cli_automation_args()
 
 
 func _build_chassis_and_wheels() -> void:
@@ -241,22 +286,24 @@ func _build_nine_tesla_cameras() -> void:
 		add_child(mount)
 		cam_mounts[cname] = mount
 
+		var is_fsd_cam: bool = FSD_CAMERAS.has(cname)
 		var vp := SubViewport.new()
 		vp.name = "VP_" + cname
-		vp.size = CAM_CAPTURE_SIZE
+		vp.size = FSD_CAPTURE_SIZE if is_fsd_cam else CAM_CAPTURE_SIZE
 		vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 		vp.msaa_3d = Viewport.MSAA_DISABLED
 		vp.positional_shadow_atlas_size = 0
-		vp.scaling_3d_scale = 0.75
+		vp.scaling_3d_scale = 1.0 if is_fsd_cam else 0.75
 		add_child(vp)
 
 		var cam := Camera3D.new()
 		cam.name = "Cam_" + cname
 		cam.fov = spec["fov"]
 		cam.near = 0.12 if cname == "cabin" else 0.25
-		cam.far = 92.0
+		cam.far = 140.0 if is_fsd_cam else 92.0
 		# Only cabin camera renders the car mesh (Layer 2); exterior cameras render Layer 1 only!
 		cam.cull_mask = (1 | 2) if cname == "cabin" else 1
+		cam.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 		cam.current = true
 		vp.add_child(cam)
 
@@ -291,7 +338,101 @@ func _setup_recorder_dir() -> void:
 	var proj_dir: String = ProjectSettings.globalize_path("res://")
 	var repo_dir: String = proj_dir.path_join("../..").simplify_path()
 	_rec_dir = repo_dir.path_join("data/godot_sim")
+	_fsd_v2_dir = repo_dir.path_join("data/godot_fsd_v2")
 	_rec_run_id = "nyc_%d" % int(Time.get_unix_time_from_system())
+
+
+func _setup_expert_driver() -> void:
+	expert = ExpertDriverScript.new()
+	expert.name = "ExpertDriver"
+	add_child(expert)
+	expert.setup(self, world_ref)
+
+
+func _build_fsd_path_ribbon() -> void:
+	## Glowing blue Tesla FSD driving path ribbon rendered on Layer 2 (visible to Viewer, invisible to FSD cams!)
+	_fsd_ribbon_mesh = ImmediateMesh.new()
+	_fsd_ribbon_mat = StandardMaterial3D.new()
+	_fsd_ribbon_mat.albedo_color = Color(0.12, 0.65, 1.0, 0.72)
+	_fsd_ribbon_mat.emission_enabled = true
+	_fsd_ribbon_mat.emission = Color(0.10, 0.60, 1.0)
+	_fsd_ribbon_mat.emission_energy_multiplier = 2.6
+	_fsd_ribbon_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_fsd_ribbon_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_fsd_ribbon_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+	_fsd_ribbon_inst = MeshInstance3D.new()
+	_fsd_ribbon_inst.name = "FSDPathRibbon"
+	_fsd_ribbon_inst.mesh = _fsd_ribbon_mesh
+	_fsd_ribbon_inst.material_override = _fsd_ribbon_mat
+	_fsd_ribbon_inst.layers = 2 # Exterior FSD cams only see Layer 1 -> ribbon never leaks into model vision!
+	_fsd_ribbon_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_fsd_ribbon_inst)
+
+
+func _update_fsd_path_ribbon(wps_ego: Array[Vector2], hazard_prob: float) -> void:
+	if _fsd_ribbon_mesh == null:
+		return
+	_fsd_ribbon_mesh.clear_surfaces()
+	if wps_ego.size() < 2 or (not autopilot_enabled and not expert_enabled):
+		return
+
+	if hazard_prob >= 0.55:
+		_fsd_ribbon_mat.albedo_color = Color(1.0, 0.32, 0.18, 0.78)
+		_fsd_ribbon_mat.emission = Color(1.0, 0.28, 0.14)
+	elif expert_enabled:
+		_fsd_ribbon_mat.albedo_color = Color(0.18, 0.92, 0.52, 0.70)
+		_fsd_ribbon_mat.emission = Color(0.14, 0.88, 0.48)
+	else:
+		_fsd_ribbon_mat.albedo_color = Color(0.12, 0.65, 1.0, 0.76)
+		_fsd_ribbon_mat.emission = Color(0.10, 0.62, 1.0)
+
+	var pts: Array[Vector3] = [Vector3(0.0, 0.14, 2.35)]
+	for wp in wps_ego:
+		# Ego (lat_right, fwd_z) -> Godot car-local (-lat_right, y, fwd_z)
+		pts.append(Vector3(-wp.x, 0.14, maxf(2.4, wp.y)))
+
+	_fsd_ribbon_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+	var half_w: float = 0.62
+	for i in range(pts.size()):
+		var p: Vector3 = pts[i]
+		var tangent: Vector3
+		if i < pts.size() - 1:
+			tangent = (pts[i + 1] - p).normalized()
+		else:
+			tangent = (p - pts[i - 1]).normalized()
+		var side := Vector3(-tangent.z, 0.0, tangent.x) * half_w
+		_fsd_ribbon_mesh.surface_add_vertex(p - side)
+		_fsd_ribbon_mesh.surface_add_vertex(p + side)
+	_fsd_ribbon_mesh.surface_end()
+
+
+func _parse_cli_automation_args() -> void:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--collect-fsd="):
+			_cli_collect_target = int(arg.split("=")[1])
+			if _cli_collect_target > 0:
+				Engine.time_scale = 2.0
+				expert_enabled = true
+				expert.dagger_noise_enabled = true
+				recording_enabled = true
+				autopilot_status = "EXPERT DAgger COLLECT"
+				DirAccess.make_dir_recursive_absolute(_fsd_v2_dir.path_join("frames"))
+				print("[FSD-COLLECT] Starting automated DAgger collection target=%d -> %s" % [_cli_collect_target, _fsd_v2_dir])
+		elif arg.begins_with("--eval-fsd="):
+			_cli_eval_duration_s = float(arg.split("=")[1])
+			if _cli_eval_duration_s > 0.0:
+				_cli_eval_prev_pos = global_position
+				autopilot_enabled = true
+				_ap_reset_hidden = true
+				autopilot_status = "FSD v2 CLOSED-LOOP EVAL"
+				_ap_timer = 0.20
+				print("[FSD-EVAL] Starting closed-loop autonomous evaluation for %.1fs" % _cli_eval_duration_s)
+		elif arg.begins_with("--record-demo-dir="):
+			_cli_demo_dir = arg.split("=")[1]
+			if not _cli_demo_dir.is_empty():
+				DirAccess.make_dir_recursive_absolute(_cli_demo_dir)
+				print("[FSD-DEMO] Capturing viewport frames -> %s" % _cli_demo_dir)
 
 
 func _input(event: InputEvent) -> void:
@@ -315,6 +456,26 @@ func _input(event: InputEvent) -> void:
 			flip_upright_in_place()
 		elif k.keycode == KEY_P:
 			toggle_autopilot()
+		elif k.keycode == KEY_E:
+			toggle_expert()
+		elif k.keycode == KEY_1:
+			if expert != null:
+				expert.forced_nav_cmd = -1
+				expert.next_nav_cmd = -1
+				expert._rebuild_route_from_current_segment()
+		elif k.keycode == KEY_2:
+			if expert != null:
+				expert.forced_nav_cmd = 0
+				expert.next_nav_cmd = 0
+				expert._rebuild_route_from_current_segment()
+		elif k.keycode == KEY_3:
+			if expert != null:
+				expert.forced_nav_cmd = 1
+				expert.next_nav_cmd = 1
+				expert._rebuild_route_from_current_segment()
+		elif k.keycode == KEY_0:
+			if expert != null:
+				expert.forced_nav_cmd = 99
 		elif k.keycode == KEY_K:
 			toggle_recording()
 		elif k.keycode == KEY_V:
@@ -360,6 +521,13 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		state.linear_velocity = Vector3.ZERO
 		state.angular_velocity = Vector3.ZERO
 		return
+	if _pending_custom_teleport:
+		_pending_custom_teleport = false
+		state.transform = _pending_teleport_xform
+		state.linear_velocity = Vector3.ZERO
+		state.angular_velocity = Vector3.ZERO
+		_need_expert_resync = true
+		return
 
 	var up_vec: Vector3 = state.transform.basis.y
 	if up_vec.y < 0.92:
@@ -369,14 +537,32 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 
 func toggle_autopilot() -> void:
 	autopilot_enabled = not autopilot_enabled
-	autopilot_status = "AUTOPILOT ENGAGED" if autopilot_enabled else "MANUAL"
 	if autopilot_enabled:
+		expert_enabled = false
+		_ap_reset_hidden = true
+		if expert != null:
+			expert.sync_from_car()
+		autopilot_status = "FSD v2 ENGAGED"
 		sleeping = false
-		_ap_timer = 0.20 # Fire first inference immediately on next frame!
+		_ap_timer = 0.20
 	else:
+		autopilot_status = "MANUAL"
 		_ap_steer_cmd = 0.0
 		_ap_throttle_cmd = 0.0
 		_ap_brake_cmd = 0.0
+		_ap_predicted_wps.clear()
+
+
+func toggle_expert() -> void:
+	expert_enabled = not expert_enabled
+	if expert_enabled:
+		autopilot_enabled = false
+		sleeping = false
+		if expert != null:
+			expert.sync_from_car()
+		autopilot_status = "EXPERT AUTOPILOT"
+	else:
+		autopilot_status = "MANUAL"
 
 
 func toggle_recording() -> void:
@@ -431,8 +617,9 @@ func _physics_process(delta: float) -> void:
 	var manual_right: float = 1.0 if (Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) else 0.0
 	var manual_brake: float = 1.0 if Input.is_key_pressed(KEY_SPACE) else 0.0
 
-	if autopilot_enabled and (manual_accel > 0.0 or manual_rev > 0.0 or manual_left > 0.0 or manual_right > 0.0 or manual_brake > 0.0):
+	if (autopilot_enabled or expert_enabled) and (manual_accel > 0.0 or manual_rev > 0.0 or manual_left > 0.0 or manual_right > 0.0 or manual_brake > 0.0):
 		autopilot_enabled = false
+		expert_enabled = false
 		autopilot_status = "MANUAL (OVERRIDE)"
 
 	var target_steer_godot: float = 0.0
@@ -440,7 +627,31 @@ func _physics_process(delta: float) -> void:
 	var brake_val: float = 0.0
 	var reverse_val: float = 0.0
 
-	if autopilot_enabled:
+	if expert != null:
+		if _need_expert_resync:
+			_need_expert_resync = false
+			expert.sync_from_car()
+		_last_expert_info = expert.step_expert(delta, expert_enabled and _cli_collect_target > 0)
+		if expert_enabled and _cli_collect_target > 0 and expert.needs_unstuck_teleport:
+			expert.needs_unstuck_teleport = false
+			_pending_teleport_xform = expert.compute_fresh_spawn_transform()
+			_pending_custom_teleport = true
+			sleeping = false
+			steering = 0.0
+			engine_force = 0.0
+			brake = 0.0
+			_imu_ready = false
+			_cli_collect_seq_id += 1
+			_consecutive_stopped_recorded = 0
+			_skipped_stationary_gap = false
+			_post_teleport_skip = 3
+			print("[FSD-COLLECT] Unstuck watchdog triggered -> fresh Manhattan block (seq=%d)" % _cli_collect_seq_id)
+
+	if expert_enabled and not _last_expert_info.is_empty():
+		target_steer_godot = clampf(-float(_last_expert_info["act_steer"]), -1.0, 1.0) * max_steer_rad
+		throttle_val = clampf(float(_last_expert_info["act_throttle"]), 0.0, 1.0)
+		brake_val = clampf(float(_last_expert_info["act_brake"]), 0.0, 1.0)
+	elif autopilot_enabled:
 		target_steer_godot = clampf(-_ap_steer_cmd, -1.0, 1.0) * max_steer_rad
 		throttle_val = clampf(_ap_throttle_cmd, 0.0, 1.0)
 		brake_val = clampf(_ap_brake_cmd, 0.0, 1.0)
@@ -580,36 +791,69 @@ func _update_imu_physics(delta: float, local_vel: Vector3) -> void:
 
 
 func _process(delta: float) -> void:
-	# 1. Stagger-update 9 Tesla cameras: 1 camera every 3 frames in manual driving (max FPS!),
-	#    or 1 per frame when Autopilot or Dataset Recorder is active!
-	if live_cameras_enabled or autopilot_enabled or recording_enabled:
-		_cam_frame_counter += 1
-		var stride: int = 1 if (autopilot_enabled or recording_enabled) else 6
-		if _cam_frame_counter % stride == 0:
-			var cam_idx: int = (_cam_frame_counter / stride) % CAMERA_NAMES.size()
-			var cname: String = CAMERA_NAMES[cam_idx]
+	# 1. Sync-update ALL 4 FSD cameras on the EXACT SAME FRAME when FSD/Expert/Recorder is active!
+	#    (Eliminates 150 ms cross-camera motion desync; non-FSD HUD cameras stay staggered.)
+	var interp_xf: Transform3D = get_global_transform_interpolated()
+	if autopilot_enabled or expert_enabled or recording_enabled:
+		for cname in FSD_CAMERAS:
 			var mount: Marker3D = cam_mounts[cname]
 			var cam: Camera3D = cam_cameras[cname]
 			var vp: SubViewport = cam_viewports[cname]
-			cam.global_transform = get_global_transform_interpolated() * mount.transform
+			cam.global_transform = interp_xf * mount.transform
 			vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+		if live_cameras_enabled and _cli_collect_target <= 0:
+			_cam_frame_counter += 1
+			if _cam_frame_counter % 4 == 0:
+				var non_fsd: Array[String] = ["front_bumper", "left_repeater", "right_repeater", "rear", "cabin"]
+				var cname2: String = non_fsd[(_cam_frame_counter / 4) % non_fsd.size()]
+				cam_cameras[cname2].global_transform = interp_xf * cam_mounts[cname2].transform
+				cam_viewports[cname2].render_target_update_mode = SubViewport.UPDATE_ONCE
+	elif live_cameras_enabled:
+		_cam_frame_counter += 1
+		if _cam_frame_counter % 6 == 0:
+			var cam_idx: int = (_cam_frame_counter / 6) % CAMERA_NAMES.size()
+			var cname: String = CAMERA_NAMES[cam_idx]
+			cam_cameras[cname].global_transform = interp_xf * cam_mounts[cname].transform
+			cam_viewports[cname].render_target_update_mode = SubViewport.UPDATE_ONCE
 
-	# 2. Update viewer camera smoothly
+	# 2. Update viewer camera & glowing 3D FSD trajectory ribbon
 	_update_viewer_camera(delta)
+	if autopilot_enabled and not _ap_predicted_wps.is_empty():
+		_update_fsd_path_ribbon(_ap_predicted_wps, _ap_hazard_prob)
+	elif expert_enabled and expert != null:
+		_update_fsd_path_ribbon(expert.last_waypoints_ego, 1.0 if expert.last_hazard else 0.0)
+	else:
+		_update_fsd_path_ribbon([], 0.0)
 
-	# 3. Poll Autopilot inference server (~8 Hz non-blocking)
+	# 3. Poll Autopilot FSD v2 inference server (~15 Hz non-blocking!)
 	if autopilot_enabled and not _ap_busy:
 		_ap_timer += delta
-		if _ap_timer >= 0.12:
+		if _ap_timer >= 0.065:
 			_ap_timer = 0.0
 			_send_autopilot_request()
 
-	# 4. Record synchronized 9-camera + full IMU frames (5 Hz)
+	# 4. Record synchronized frames (5 Hz manual, or ~8 Hz during automated DAgger collection!)
 	if recording_enabled:
+		var rec_interval: float = 0.125 if _cli_collect_target > 0 else 0.20
 		_rec_timer += delta
-		if _rec_timer >= 0.20:
+		if _rec_timer >= rec_interval:
 			_rec_timer = 0.0
-			_record_snapshot()
+			if _cli_collect_target > 0:
+				_record_fsd_v2_snapshot()
+			else:
+				_record_snapshot()
+
+	# 5. Automated closed-loop FSD evaluation tracker (--eval-fsd=SEC) & demo viewport capture
+	if _cli_eval_duration_s > 0.0:
+		_step_closed_loop_eval(delta)
+	if not _cli_demo_dir.is_empty() and Engine.get_process_frames() >= 8:
+		_cli_demo_timer += delta
+		if _cli_demo_timer >= 0.10:
+			_cli_demo_timer = 0.0
+			var vimg: Image = get_viewport().get_texture().get_image()
+			if vimg != null and not vimg.is_empty():
+				_cli_demo_idx += 1
+				vimg.save_jpg(_cli_demo_dir.path_join("frame_%04d.jpg" % _cli_demo_idx), 0.92)
 
 
 func _update_viewer_camera(delta: float) -> void:
@@ -655,9 +899,13 @@ func _update_viewer_camera(delta: float) -> void:
 
 
 func _capture_cameras_b64() -> Dictionary:
-	# Map all 8 exterior Juniper cameras cleanly to TESLA_8_CAMERAS for tesla8_distill_fp16.onnx!
+	# Send crisp 224x168 synced FSD cameras + aliases for backward compatibility with 4-cam/8-cam models
 	var mapping := {
-		"front_center": "front_main",
+		"front_wide": "front_wide",
+		"front_main": "front_main",
+		"left_pillar": "left_pillar",
+		"right_pillar": "right_pillar",
+		"front_center": "front_wide",
 		"front_left": "left_pillar",
 		"front_right": "right_pillar",
 		"side_left": "left_pillar",
@@ -665,7 +913,7 @@ func _capture_cameras_b64() -> Dictionary:
 		"rear_left": "left_repeater",
 		"rear_right": "right_repeater",
 		"rear_center": "rear",
-		"front": "front_main",
+		"front": "front_wide",
 		"rear": "rear",
 	}
 	var out: Dictionary = {}
@@ -677,7 +925,7 @@ func _capture_cameras_b64() -> Dictionary:
 			var img: Image = vp.get_texture().get_image()
 			if img == null or img.is_empty():
 				return {}
-			cache[src_name] = Marshalls.raw_to_base64(img.save_jpg_to_buffer(0.78))
+			cache[src_name] = Marshalls.raw_to_base64(img.save_jpg_to_buffer(0.84))
 		out[key] = cache[src_name]
 	return out
 
@@ -686,11 +934,19 @@ func _send_autopilot_request() -> void:
 	var cams: Dictionary = _capture_cameras_b64()
 	if cams.size() < 4:
 		return
+	var nav_cmd: int = expert.next_nav_cmd if expert != null else 0
+	var red_light: bool = expert.last_red_light if expert != null else false
 	var payload := {
 		"speed_kmh": snappedf(speed_kmh, 0.1),
+		"nav_cmd": nav_cmd,
+		"red_light": red_light,
+		"prev_steer": snappedf(current_steer_norm, 0.001),
+		"yaw_rate_dps": snappedf(yaw_rate_deg, 0.1),
+		"reset_hidden": _ap_reset_hidden,
 		"imu": get_imu_dict(),
 		"cameras_b64": cams,
 	}
+	_ap_reset_hidden = false
 	var body_str: String = JSON.stringify(payload)
 	var headers := PackedStringArray(["Content-Type: application/json"])
 	var err := _ap_http.request(autopilot_url, headers, HTTPClient.METHOD_POST, body_str)
@@ -720,12 +976,24 @@ func _on_autopilot_response(
 		return
 	last_decision = parsed
 	last_latency_ms = float(parsed.get("latency_ms", 0.0))
-	autopilot_status = "AUTOPILOT (%s)" % str(parsed.get("model", "student"))
+	if _cli_eval_duration_s > 0.0 and last_latency_ms > 0.0:
+		_cli_eval_latencies.append(last_latency_ms)
+	autopilot_status = "FSD (%s)" % str(parsed.get("model", "student"))
 
 	var ctrl: Dictionary = parsed.get("controls", {})
 	_ap_steer_cmd = float(ctrl.get("steer", 0.0))
 	_ap_throttle_cmd = float(ctrl.get("throttle", 0.0))
 	_ap_brake_cmd = float(ctrl.get("brake", 0.0))
+
+	var ans: Dictionary = parsed.get("answers", {})
+	_ap_hazard_prob = float(ans.get("hazard", {}).get("noul", 0.0))
+
+	_ap_predicted_wps.clear()
+	var wps_raw: Variant = parsed.get("waypoints", [])
+	if typeof(wps_raw) == TYPE_ARRAY:
+		for pt in wps_raw:
+			if typeof(pt) == TYPE_ARRAY and pt.size() >= 2:
+				_ap_predicted_wps.append(Vector2(float(pt[0]), float(pt[1])))
 
 
 func _discretize_steering(s: float) -> String:
@@ -796,3 +1064,145 @@ func _record_snapshot() -> void:
 		f.seek_end()
 		f.store_line(JSON.stringify(rec))
 		f.close()
+
+
+func _record_fsd_v2_snapshot() -> void:
+	## Save synchronized 4-camera crisp 224x168 frames + exact 8-waypoint recovery trajectory!
+	if _last_expert_info.is_empty() or Engine.get_process_frames() < 5:
+		return
+	if _pending_custom_teleport or _need_expert_resync:
+		return
+	if _post_teleport_skip > 0:
+		_post_teleport_skip -= 1
+		return
+
+	# Cap consecutive stationary frames at 10 (1.25s) so red-light / obstacle stops are learned
+	# cleanly without flooding the dataset with static frames, keeping GRU sequences contiguous!
+	if speed_kmh < 1.5:
+		_consecutive_stopped_recorded += 1
+		if _consecutive_stopped_recorded > 10:
+			_skipped_stationary_gap = true
+			return
+	else:
+		if _skipped_stationary_gap:
+			_cli_collect_seq_id += 1
+			_skipped_stationary_gap = false
+		_consecutive_stopped_recorded = 0
+
+	# Cycle lighting presets across Golden Hour / Noon / Night so vision generalizes across all 3!
+	if world_ref != null and recorded_frames > 0 and (recorded_frames % 400) == 0:
+		var next_l: int = (int(world_ref.get("lighting_preset_index")) + 1) % 3
+		world_ref.call("apply_lighting_preset", next_l)
+		_cli_collect_seq_id += 1
+
+	recorded_frames += 1
+	var fid: String = "%s_s%02d_f%05d" % [_rec_run_id, _cli_collect_seq_id, recorded_frames]
+	var cam_rel_paths: Dictionary = {}
+
+	for cname in FSD_CAMERAS:
+		var vp: SubViewport = cam_viewports[cname]
+		var img: Image = vp.get_texture().get_image()
+		if img == null or img.is_empty():
+			return
+		var abs_path: String = _fsd_v2_dir.path_join("frames/%s_%s.jpg" % [fid, cname])
+		img.save_jpg(abs_path, 0.85)
+		cam_rel_paths[cname] = "data/godot_fsd_v2/frames/%s_%s.jpg" % [fid, cname]
+
+	var wps_arr: Array = []
+	var wps_raw: Array[Vector2] = _last_expert_info["waypoints_ego"]
+	for wp in wps_raw:
+		wps_arr.append([snappedf(wp.x, 0.001), snappedf(wp.y, 0.001)])
+
+	var rec := {
+		"id": fid,
+		"seq_id": _cli_collect_seq_id,
+		"frame": recorded_frames,
+		"cameras": cam_rel_paths,
+		"speed_kmh": snappedf(speed_kmh, 0.1),
+		"prev_steer": snappedf(current_steer_norm, 0.001),
+		"yaw_rate_dps": snappedf(yaw_rate_deg, 0.1),
+		"nav_cmd": int(_last_expert_info["nav_cmd"]),
+		"waypoints": wps_arr,
+		"target_speed_mps": snappedf(float(_last_expert_info["target_speed_mps"]), 0.01),
+		"hazard": bool(_last_expert_info["hazard"]),
+		"red_light": bool(_last_expert_info["red_light"]),
+		"clean_steer": snappedf(float(_last_expert_info["clean_steer"]), 0.001),
+		"clean_throttle": snappedf(float(_last_expert_info["clean_throttle"]), 0.001),
+		"clean_brake": snappedf(float(_last_expert_info["clean_brake"]), 0.001),
+		"lane_error_m": snappedf(float(_last_expert_info["lane_error_m"]), 0.01),
+		"is_perturbing": bool(_last_expert_info["is_perturbing"]),
+		"lighting": str(world_ref.call("get_lighting_name")) if world_ref != null else "day",
+	}
+
+	var manifest_path: String = _fsd_v2_dir.path_join("manifest.jsonl")
+	var f := FileAccess.open(manifest_path, FileAccess.READ_WRITE)
+	if f == null:
+		f = FileAccess.open(manifest_path, FileAccess.WRITE)
+	if f != null:
+		f.seek_end()
+		f.store_line(JSON.stringify(rec))
+		f.close()
+
+	if recorded_frames % 100 == 0:
+		print("[FSD-COLLECT] %d / %d frames | speed=%.1f km/h | lane_err=%.2fm | light=%s" % [
+			recorded_frames, _cli_collect_target, speed_kmh, float(_last_expert_info["lane_error_m"]), rec["lighting"]
+		])
+
+	if recorded_frames >= _cli_collect_target:
+		print("[FSD-COLLECT] Completed %d frames! Exiting cleanly." % recorded_frames)
+		get_tree().quit(0)
+
+
+func _step_closed_loop_eval(delta: float) -> void:
+	_cli_eval_elapsed_s += delta
+	if _cli_eval_col_cd > 0.0:
+		_cli_eval_col_cd -= delta
+
+	var step_d: float = global_position.distance_to(_cli_eval_prev_pos)
+	if step_d < 5.0:
+		_cli_eval_dist_m += step_d
+	_cli_eval_prev_pos = global_position
+
+	if expert != null:
+		var lane_err: float = expert.compute_lane_error_m()
+		_cli_eval_lane_err_sum += lane_err
+		_cli_eval_samples += 1
+		_cli_eval_min_obs_m = minf(_cli_eval_min_obs_m, expert.last_obstacle_dist_m)
+		if expert.last_obstacle_dist_m < 0.85 and speed_kmh > 4.0 and _cli_eval_col_cd <= 0.0:
+			_cli_eval_collisions += 1
+			_cli_eval_col_cd = 2.0
+		if _cli_eval_samples % 300 == 1:
+			print("[FSD-EVAL t=%.1fs] pos=(%.1f,%.1f) spd=%.1fkm/h err=%.2fm obs=%.1fm red=%s nav=%d" % [
+				_cli_eval_elapsed_s, global_position.x, global_position.z, speed_kmh,
+				lane_err, expert.last_obstacle_dist_m, str(expert.last_red_light), expert.next_nav_cmd
+			])
+
+	if _cli_eval_elapsed_s >= _cli_eval_duration_s:
+		var mean_lane_err: float = _cli_eval_lane_err_sum / maxf(1.0, float(_cli_eval_samples))
+		var mean_lat_ms: float = 0.0
+		for lv in _cli_eval_latencies:
+			mean_lat_ms += lv
+		if _cli_eval_latencies.size() > 0:
+			mean_lat_ms /= float(_cli_eval_latencies.size())
+
+		var report := {
+			"duration_s": snappedf(_cli_eval_elapsed_s, 0.1),
+			"distance_driven_m": snappedf(_cli_eval_dist_m, 0.1),
+			"avg_speed_kmh": snappedf((_cli_eval_dist_m / maxf(_cli_eval_elapsed_s, 0.1)) * 3.6, 0.1),
+			"mean_lane_error_m": snappedf(mean_lane_err, 0.01),
+			"min_obstacle_clearance_m": snappedf(_cli_eval_min_obs_m, 0.01),
+			"collisions": _cli_eval_collisions,
+			"mean_bridge_latency_ms": snappedf(mean_lat_ms, 0.1),
+			"inference_calls": _cli_eval_latencies.size(),
+			"model": str(last_decision.get("model", "unknown")),
+		}
+		var proj_dir: String = ProjectSettings.globalize_path("res://")
+		var out_dir: String = proj_dir.path_join("../../artifacts/fsd_v2").simplify_path()
+		DirAccess.make_dir_recursive_absolute(out_dir)
+		var out_path: String = out_dir.path_join("closed_loop_eval.json")
+		var f := FileAccess.open(out_path, FileAccess.WRITE)
+		if f != null:
+			f.store_string(JSON.stringify(report, "  ") + "\n")
+			f.close()
+		print("[FSD-EVAL] DONE: %s" % JSON.stringify(report))
+		get_tree().quit(0)
