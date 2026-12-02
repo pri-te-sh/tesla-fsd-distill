@@ -151,21 +151,27 @@ Input:  X ∈ ℝ^[B × 8 × 3 × 224 × 224]     (ImageNet-normalized 8-camera 
 
 To study the trade-off between **pure VLM imitation** and **telemetry-grounded control**, we train with a controllable hybridization coefficient $\alpha \in [0, 1]$ ([step3_train_8cam.py](src/autopilot/step3_train_8cam.py)):
 
-$$\mathcal{L}_{\text{steer}}^{\text{KD}} = D_{\text{KL}}\!\left(\mathbf{q}_s \,\|\, \operatorname{softmax}(\boldsymbol{\ell}_s)\right), \qquad \mathcal{L}_{\text{pedal}}^{\text{KD}} = D_{\text{KL}}\!\left(\mathbf{q}_p \,\|\, \operatorname{softmax}(\boldsymbol{\ell}_p)\right)$$
+$$
+\mathcal{L}_{\text{steer}}^{\text{KD}} = D_{\text{KL}}\!\left(\mathbf{q}_s \,\|\, \mathrm{softmax}(\boldsymbol{\ell}_s)\right), \qquad \mathcal{L}_{\text{pedal}}^{\text{KD}} = D_{\text{KL}}\!\left(\mathbf{q}_p \,\|\, \mathrm{softmax}(\boldsymbol{\ell}_p)\right)
+$$
 
-$$\mathcal{L}_{\text{hazard}}^{\text{KD}} = \operatorname{BCEWithLogits}(\ell_h,\, q_h), \qquad \mathcal{L}_{\text{risk}}^{\text{KD}} = D_{\text{KL}}\!\left(\mathbf{q}_r \,\|\, \operatorname{softmax}(\boldsymbol{\ell}_r)\right), \qquad \mathcal{L}_{\text{ctrl}}^{\text{KD}} = \operatorname{SmoothL1}\!\left(\hat{\mathbf{c}},\, \mathbf{c}^{(T)}\right)$$
+$$
+\mathcal{L}_{\text{hazard}}^{\text{KD}} = \mathrm{BCEWithLogits}(\ell_h,\, q_h), \qquad \mathcal{L}_{\text{risk}}^{\text{KD}} = D_{\text{KL}}\!\left(\mathbf{q}_r \,\|\, \mathrm{softmax}(\boldsymbol{\ell}_r)\right), \qquad \mathcal{L}_{\text{ctrl}}^{\text{KD}} = \mathrm{SmoothL1}\!\left(\hat{\mathbf{c}},\, \mathbf{c}^{(T)}\right)
+$$
 
 For the three motor-control heads (steering, pedal, continuous controls), we form a convex combination of soft VLM distillation and real-world ground-truth telemetry supervision, while keeping the semantic safety heads (hazard & risk—which raw CAN logs do not label) supervised purely by the VLM teacher:
 
-$$\mathcal{L}_{\text{total}}(\alpha) = \underbrace{(1-\alpha)\,\mathcal{L}_{\text{steer}}^{\text{KD}} + \alpha\,\operatorname{CE}(\boldsymbol{\ell}_s, y_s)}_{\text{Steering}} + \underbrace{(1-\alpha)\,\mathcal{L}_{\text{pedal}}^{\text{KD}} + \alpha\,\operatorname{CE}(\boldsymbol{\ell}_p, y_p)}_{\text{Pedal}} + 0.5\,\mathcal{L}_{\text{hazard}}^{\text{KD}} + 0.5\,\mathcal{L}_{\text{risk}}^{\text{KD}} + \underbrace{(1-\alpha)\,\mathcal{L}_{\text{ctrl}}^{\text{KD}} + \alpha\,\operatorname{SmoothL1}(\hat{\mathbf{c}}, \mathbf{c}_{\text{gt}})}_{\text{Continuous Controls}}$$
+$$
+\mathcal{L}_{\text{total}}(\alpha) = \underbrace{(1-\alpha)\,\mathcal{L}_{\text{steer}}^{\text{KD}} + \alpha\,\mathrm{CE}(\boldsymbol{\ell}_s, y_s)}_{\text{Steering}} + \underbrace{(1-\alpha)\,\mathcal{L}_{\text{pedal}}^{\text{KD}} + \alpha\,\mathrm{CE}(\boldsymbol{\ell}_p, y_p)}_{\text{Pedal}} + 0.5\,\mathcal{L}_{\text{hazard}}^{\text{KD}} + 0.5\,\mathcal{L}_{\text{risk}}^{\text{KD}} + \underbrace{(1-\alpha)\,\mathcal{L}_{\text{ctrl}}^{\text{KD}} + \alpha\,\mathrm{SmoothL1}(\hat{\mathbf{c}}, \mathbf{c}_{\text{gt}})}_{\text{Continuous Controls}}
+$$
 
 - **Pure Distillation ($\alpha = 0.0$):** 100% supervised by the VLM's soft probability distributions—zero ground-truth steering/pedal labels required.
 - **Hybrid Distillation ($\alpha = 0.85$):** Ground-truth vehicle telemetry calibrates motor actuation while the VLM teacher transfers high-level hazard detection, risk estimation, and soft decision regularization.
 
 ### 4. Closed-Loop Control Arbitration
 
-In closed-loop physics simulation, raw sigmoid regression outputs often exhibit small residual "brake leakage" ($\hat{b} \approx 0.10\text{–}0.30$) even during clear cruising, which fights throttle torque. Inside [sim_server.py](src/autopilot/sim_server.py) (`_decode_drivable_controls`), the bridge fuses discrete and continuous heads cleanly:
-- **Hybrid steering blend:** $u_{\text{steer}} = \operatorname{clip}\!\big(0.55\,\hat{c}_{\text{steer}} + 0.45\,\sum_j \hat{p}_{s,j} a_j,\; -0.85,\; +0.85\big)$
+In closed-loop physics simulation, raw sigmoid regression outputs often exhibit small residual "brake leakage" ($\hat{b} \approx 0.10\text{--}0.30$) even during clear cruising, which fights throttle torque. Inside [sim_server.py](src/autopilot/sim_server.py) (`_decode_drivable_controls`), the bridge fuses discrete and continuous heads cleanly:
+- **Hybrid steering blend:** $u_{\text{steer}} = \mathrm{clip}\!\big(0.55\,\hat{c}_{\text{steer}} + 0.45\,\sum_j \hat{p}_{s,j} a_j,\; -0.85,\; +0.85\big)$
 - **Mutually exclusive brake/throttle arbitration:** Braking engages decisively when $\hat{p}_{\text{haz}} \ge 0.72$, or the pedal head selects `brake` ($\hat{p}_{\text{brk}} \ge 0.45$), or continuous brake dominates throttle ($\hat{c}_{\text{brk}} \ge 0.48$ and $\hat{c}_{\text{brk}} > \hat{c}_{\text{thr}} + 0.10$). Otherwise brake is held at `0.0` and throttle smoothly tapers toward a city cruise ceiling (46 km/h on `accelerate`, 32 km/h on `coast`).
 
 ---
