@@ -1,0 +1,16 @@
+{
+  "model": "tesla_fsd_v2_2_8cam_fp16.onnx",
+  "provider": "rust-ort-cpu (auto)",
+  "runs": 200,
+  "preprocess_median_ms": 0.25,
+  "inference_median_ms": 5.21,
+  "total_median_ms": 5.45,
+  "total_p95_ms": 7.01,
+  "total_p99_ms": 7.88,
+  "fps": 183.3,
+  "sample_steer": 0.008,
+  "sample_throttle": 0.0,
+  "sample_brake": 0.95,
+  "sample_target_speed_kmh": 18.7,
+  "sample_hazard_prob": 0.743
+}

@@ -35,6 +35,7 @@ from dotenv import load_dotenv
 from PIL import Image
 
 from autopilot.fsd_v2_model import (
+    FSD_8_CAMERAS,
     FSD_IMG_H,
     FSD_IMG_W,
     FSD_V2_CAMERAS,
@@ -554,11 +555,23 @@ class AutopilotEngine:
         }
 
         if self.backend == "onnx" and self.session is not None and self.is_fsd_v2:
-            cam_imgs = {
-                c: Image.open(io.BytesIO(base64.b64decode(cam_map_fsd_v2[c]))).convert("RGB")
-                for c in FSD_V2_CAMERAS
+            fsd_cams = FSD_8_CAMERAS if self.num_cameras == 8 else FSD_V2_CAMERAS
+            cam_map_fsd_8 = {
+                "front_wide": front_w,
+                "front_main": front_m,
+                "front_bumper": cams_b64.get("front_bumper") or front_w,
+                "left_pillar": left_p,
+                "right_pillar": right_p,
+                "left_repeater": left_r,
+                "right_repeater": right_r,
+                "rear": rear_c,
             }
-            x = preprocess_cams(cam_imgs, FSD_V2_CAMERAS, height=FSD_IMG_H, width=FSD_IMG_W)
+            src_fsd = cam_map_fsd_8 if self.num_cameras == 8 else cam_map_fsd_v2
+            cam_imgs = {
+                c: Image.open(io.BytesIO(base64.b64decode(src_fsd[c]))).convert("RGB")
+                for c in fsd_cams
+            }
+            x = preprocess_cams(cam_imgs, fsd_cams, height=FSD_IMG_H, width=FSD_IMG_W)
             # When stopped at a GREEN light (red_light=False), use a counterfactual 16 km/h ego-speed
             # probe with zeroed GRU inertia so the cameras decide purely from visual road clearance
             # whether to launch (launches cleanly when clear; stays stopped if a car/ped blocks!).
@@ -616,7 +629,7 @@ class AutopilotEngine:
             )
             res["waypoints"] = [[round(float(p[0]), 3), round(float(p[1]), 3)] for p in wps_arr]
             res["target_speed_kmh"] = round(tgt_mps * 3.6, 1)
-            res["num_cameras"] = len(FSD_V2_CAMERAS)
+            res["num_cameras"] = len(fsd_cams)
         elif self.backend == "onnx" and self.session is not None:
             if self.num_cameras == 8:
                 order = TESLA_8_CAMERAS
@@ -792,8 +805,9 @@ def make_handler(engine: AutopilotEngine, director: LocalDualAINPCDirector):
 
 
 def find_default_onnx() -> Path | None:
-    # Prefer Unified Sim+Real Co-Trained FSD v2.1 first, then FSD v2.0, then Phase 1 8-cam models!
+    # Prefer Full 8-Cam 360° FSD v2.2 first, then v2.1, then v2.0, then Phase 1 8-cam models!
     for candidate in (
+        FSD_V2_DIR / "tesla_fsd_v2_2_8cam_fp16.onnx",
         FSD_V2_DIR / "tesla_fsd_v2_1_cotrain_fp16.onnx",
         FSD_V2_DIR / "tesla_fsd_v2_fp16.onnx",
         FSD_V2_DIR / "tesla_fsd_v2_fp32.onnx",

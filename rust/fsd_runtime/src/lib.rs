@@ -53,6 +53,14 @@ impl RustFsdEngine {
     }
 
     #[func]
+    fn get_num_cameras(&self) -> i32 {
+        match &self.core {
+            Some(c) => c.num_cameras() as i32,
+            None => 0,
+        }
+    }
+
+    #[func]
     fn get_model_name(&self) -> GString {
         match &self.core {
             Some(c) => GString::from(c.model_name()),
@@ -80,16 +88,12 @@ impl RustFsdEngine {
         }
     }
 
-    /// Zero-copy FSD v2 step directly from 4 Godot SubViewport raw RGB8/RGBA8 byte arrays.
-    /// Zero HTTP, zero JSON, zero JPEG encode/decode, zero Base64!
+    /// Zero-copy FSD v2/v2.2 step directly from N (4 or 8) Godot SubViewport raw RGB8/RGBA8 arrays!
     #[func]
     #[allow(clippy::too_many_arguments)]
-    fn step_from_raw_rgb(
+    fn step_from_raw_rgb_multi(
         &mut self,
-        front_wide: PackedByteArray,
-        front_main: PackedByteArray,
-        left_pillar: PackedByteArray,
-        right_pillar: PackedByteArray,
+        cam_buffers: Array<PackedByteArray>,
         width: i32,
         height: i32,
         channels: i32,
@@ -106,13 +110,10 @@ impl RustFsdEngine {
             return dict;
         };
 
+        let owned: Vec<PackedByteArray> = cam_buffers.iter_shared().collect();
+        let slices: Vec<&[u8]> = owned.iter().map(|b| b.as_slice()).collect();
         let res = core.step_raw(
-            [
-                front_wide.as_slice(),
-                front_main.as_slice(),
-                left_pillar.as_slice(),
-                right_pillar.as_slice(),
-            ],
+            &slices,
             width.max(1) as usize,
             height.max(1) as usize,
             channels.max(1) as usize,
@@ -128,6 +129,7 @@ impl RustFsdEngine {
                 dict.set("ok", true);
                 dict.set("model", &GString::from(core.model_name()));
                 dict.set("backend", &GString::from(core.provider_name()));
+                dict.set("num_cameras", core.num_cameras() as i32);
                 dict.set("steer", out.steer);
                 dict.set("throttle", out.throttle);
                 dict.set("brake", out.brake);
@@ -150,5 +152,41 @@ impl RustFsdEngine {
             }
         }
         dict
+    }
+
+    /// Backward-compatible 4-camera zero-copy wrapper.
+    #[func]
+    #[allow(clippy::too_many_arguments)]
+    fn step_from_raw_rgb(
+        &mut self,
+        front_wide: PackedByteArray,
+        front_main: PackedByteArray,
+        left_pillar: PackedByteArray,
+        right_pillar: PackedByteArray,
+        width: i32,
+        height: i32,
+        channels: i32,
+        speed_kmh: f32,
+        nav_cmd: i32,
+        prev_steer: f32,
+        yaw_rate_dps: f32,
+        red_light: bool,
+    ) -> VarDictionary {
+        let mut arr = Array::<PackedByteArray>::new();
+        arr.push(&front_wide);
+        arr.push(&front_main);
+        arr.push(&left_pillar);
+        arr.push(&right_pillar);
+        self.step_from_raw_rgb_multi(
+            arr,
+            width,
+            height,
+            channels,
+            speed_kmh,
+            nav_cmd,
+            prev_steer,
+            yaw_rate_dps,
+            red_light,
+        )
     }
 }

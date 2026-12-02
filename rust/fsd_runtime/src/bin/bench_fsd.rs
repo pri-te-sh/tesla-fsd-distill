@@ -47,29 +47,21 @@ fn main() {
 
     let mut core =
         FsdCore::load(&model_path, intra_threads, &backend_mode).expect("Failed to load ONNX model");
+    let n_cams = core.num_cameras();
 
-    // Synthetic realistic 4-camera RGB8 224x168 frames (matching Godot SubViewport RGB8 output)
-    let mut cam0 = vec![0u8; IMG_W * IMG_H * 3];
-    let mut cam1 = vec![0u8; IMG_W * IMG_H * 3];
-    let mut cam2 = vec![0u8; IMG_W * IMG_H * 3];
-    let mut cam3 = vec![0u8; IMG_W * IMG_H * 3];
-    for (i, b) in cam0.iter_mut().enumerate() {
-        *b = ((i * 37) % 251) as u8;
-    }
-    for (i, b) in cam1.iter_mut().enumerate() {
-        *b = ((i * 53) % 251) as u8;
-    }
-    for (i, b) in cam2.iter_mut().enumerate() {
-        *b = ((i * 71) % 251) as u8;
-    }
-    for (i, b) in cam3.iter_mut().enumerate() {
-        *b = ((i * 89) % 251) as u8;
-    }
+    // Synthetic realistic N-camera (4 or 8) RGB8 224x168 frames matching Godot SubViewport output
+    let cam_bufs: Vec<Vec<u8>> = (0..n_cams)
+        .map(|c| {
+            let mult = 31 + c * 17;
+            (0..(IMG_W * IMG_H * 3)).map(|i| ((i * mult) % 251) as u8).collect()
+        })
+        .collect();
+    let cam_slices: Vec<&[u8]> = cam_bufs.iter().map(|v| v.as_slice()).collect();
 
     // Warmup
     for _ in 0..20 {
         let _ = core
-            .step_raw([&cam0, &cam1, &cam2, &cam3], IMG_W, IMG_H, 3, 35.0, 0, 0.0, 0.0, false)
+            .step_raw(&cam_slices, IMG_W, IMG_H, 3, 35.0, 0, 0.0, 0.0, false)
             .expect("warmup failed");
     }
 
@@ -81,7 +73,7 @@ fn main() {
 
     for _ in 0..runs {
         let out = core
-            .step_raw([&cam0, &cam1, &cam2, &cam3], IMG_W, IMG_H, 3, 35.0, 0, 0.0, 0.0, false)
+            .step_raw(&cam_slices, IMG_W, IMG_H, 3, 35.0, 0, 0.0, 0.0, false)
             .expect("step failed");
         pre_ms.push(out.preprocess_ms);
         inf_ms.push(out.inference_ms);

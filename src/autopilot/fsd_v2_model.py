@@ -1,13 +1,13 @@
-"""Tesla FSD v2: Temporal Multi-Camera Waypoint & Decision Model (MobileNetV3-Small + GRU).
+"""Tesla FSD v2 / v2.2: Temporal Multi-Camera (4-cam or 8-cam 360°) Waypoint & Decision Model.
 
 Inputs:
-  - images:    [B, 4, 3, 168, 224]  synced [front_wide, front_main, left_pillar, right_pillar]
+  - images:    [B, N, 3, 168, 224]  synced cameras (N=4 for v2.0/v2.1, N=8 for v2.2 360° HW4 ring)
   - ego_state: [B, 6]               [speed_kmh/60, nav_left, nav_straight, nav_right, prev_steer, yaw_rate/45]
   - hidden_in: [B, 256]             temporal GRU hidden state carried tick-to-tick in ONNX
 
 Outputs:
   - waypoints:        [B, 8, 2]     8 ego-frame future path points [(lat_right_m, fwd_z_m)]
-  - target_speed_mps: [B, 1]        desired safe speed (0..15 m/s)
+  - target_speed_mps: [B, 1]        desired safe speed (0..16 m/s)
   - hazard_logit:     [B, 1]        probability of obstacle / pedestrian / red-light stop
   - controls_aux:     [B, 3]        auxiliary [steer (-1..1), throttle (0..1), brake (0..1)]
   - hidden_out:       [B, 256]      updated temporal GRU hidden state
@@ -25,6 +25,20 @@ FSD_V2_CAMERAS: list[str] = [
     "left_pillar",
     "right_pillar",
 ]
+
+# Authentic 8-Camera 360° Tesla Model Y Juniper (HW4) exterior ring:
+# Horizontal mirror swaps (3 <-> 4) and (5 <-> 6), and h-flips all 8 views!
+FSD_8_CAMERAS: list[str] = [
+    "front_wide",
+    "front_main",
+    "front_bumper",
+    "left_pillar",
+    "right_pillar",
+    "left_repeater",
+    "right_repeater",
+    "rear",
+]
+
 FSD_IMG_H: int = 168
 FSD_IMG_W: int = 224
 IMAGENET_MEAN: tuple[float, float, float] = (0.485, 0.456, 0.406)
@@ -32,6 +46,7 @@ IMAGENET_STD: tuple[float, float, float] = (0.229, 0.224, 0.225)
 NUM_WAYPOINTS: int = 8
 EGO_STATE_DIM: int = 6
 GRU_HIDDEN_DIM: int = 256
+STEER_CLASS_ANCHORS: tuple[float, ...] = (-0.42, -0.11, 0.0, 0.11, 0.42)
 
 
 def encode_ego_state(
@@ -51,8 +66,17 @@ def encode_ego_state(
 
 
 class TeslaFSDv2Model(nn.Module):
-    def __init__(self, pretrained: bool = True, dropout: float = 0.15) -> None:
+    def __init__(
+        self,
+        pretrained: bool = True,
+        dropout: float = 0.15,
+        num_cameras: int = 4,
+        with_aux_steer_cls: bool = False,
+    ) -> None:
         super().__init__()
+        self.num_cameras = num_cameras
+        self.with_aux_steer_cls = with_aux_steer_cls
+
         weights = (
             models.MobileNet_V3_Small_Weights.IMAGENET1K_V1 if pretrained else None
         )
@@ -61,7 +85,7 @@ class TeslaFSDv2Model(nn.Module):
         self.avgpool = backbone.avgpool
 
         per_cam_dim = backbone.classifier[0].in_features  # 576
-        vis_in = per_cam_dim * len(FSD_V2_CAMERAS)  # 2304
+        vis_in = per_cam_dim * num_cameras  # 2304 (4-cam) or 4608 (8-cam)
 
         self.vis_proj = nn.Sequential(
             nn.Linear(vis_in, 256),
@@ -90,12 +114,28 @@ class TeslaFSDv2Model(nn.Module):
         self.hazard_head = nn.Linear(GRU_HIDDEN_DIM, 1)
         self.control_head = nn.Linear(GRU_HIDDEN_DIM, 3)
 
-    def encode_step(
+        if with_aux_steer_cls:
+            self.steer_cls_head = nn.Linear(GRU_HIDDEN_DIM, 5)
+            self.register_buffer(
+                "steer_anchors",
+                torch.tensor(STEER_CLASS_ANCHORS, dtype=torch.float32),
+            )
+        else:
+            self.steer_cls_head = None
+
+    def encode_step_with_aux(
         self,
         images: torch.Tensor,
         ego_state: torch.Tensor,
         hidden_in: torch.Tensor,
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    ) -> tuple[
+        torch.Tensor,
+        torch.Tensor,
+        torch.Tensor,
+        torch.Tensor,
+        torch.Tensor,
+        torch.Tensor | None,
+    ]:
         b, n_cam, c, h, w = images.shape
         flat = images.reshape(b * n_cam, c, h, w)
         feat = self.avgpool(self.features(flat)).reshape(b, -1)
@@ -112,10 +152,29 @@ class TeslaFSDv2Model(nn.Module):
         hazard_logit = self.hazard_head(h_norm)
 
         raw_ctrl = self.control_head(h_norm)
-        steer = torch.tanh(raw_ctrl[:, 0:1])
+        steer_reg = torch.tanh(raw_ctrl[:, 0:1])
+        steer_logits: torch.Tensor | None = None
+        if self.steer_cls_head is not None:
+            steer_logits = self.steer_cls_head(h_norm)
+            steer_probs = torch.softmax(steer_logits, dim=-1)
+            exp_steer = (steer_probs * self.steer_anchors.view(1, 5)).sum(dim=-1, keepdim=True)
+            steer = torch.clamp(0.55 * steer_reg + 0.45 * exp_steer, min=-1.0, max=1.0)
+        else:
+            steer = steer_reg
         pedals = torch.sigmoid(raw_ctrl[:, 1:3])
         controls_aux = torch.cat([steer, pedals], dim=-1)
 
+        return wps, target_speed, hazard_logit, controls_aux, hidden_out, steer_logits
+
+    def encode_step(
+        self,
+        images: torch.Tensor,
+        ego_state: torch.Tensor,
+        hidden_in: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        wps, target_speed, hazard_logit, controls_aux, hidden_out, _ = self.encode_step_with_aux(
+            images, ego_state, hidden_in
+        )
         return wps, target_speed, hazard_logit, controls_aux, hidden_out
 
     def forward(

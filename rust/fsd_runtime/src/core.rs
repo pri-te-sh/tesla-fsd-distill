@@ -14,12 +14,10 @@ use ort::session::builder::{AutoDevicePolicy, GraphOptimizationLevel};
 use ort::session::Session;
 use ort::value::TensorRef;
 
-pub const NUM_CAMS: usize = 4;
 pub const IMG_H: usize = 168;
 pub const IMG_W: usize = 224;
 pub const CAM_PIXELS: usize = IMG_H * IMG_W;
 pub const CAM_FLOATS: usize = 3 * CAM_PIXELS;
-pub const TOTAL_IMG_FLOATS: usize = NUM_CAMS * CAM_FLOATS;
 
 pub const EGO_DIM: usize = 6;
 pub const GRU_DIM: usize = 256;
@@ -52,9 +50,10 @@ pub struct FsdOutput {
 pub struct FsdCore {
     _env: Environment,
     session: Session,
+    num_cameras: usize,
     model_name: String,
     provider_name: String,
-    /// Pre-allocated reusable [1, 4, 3, 168, 224] input buffer -> zero heap allocs per tick!
+    /// Pre-allocated reusable [1, num_cameras, 3, 168, 224] input buffer -> zero heap allocs per tick!
     img_buf: Vec<f32>,
     /// Stateful [1, 256] GRU hidden memory carried across ticks.
     gru_hidden: Vec<f32>,
@@ -147,6 +146,16 @@ impl FsdCore {
             .commit_from_file(path)
             .map_err(|e| format!("ort load error: {e}"))?;
 
+        // Auto-detect camera count (4 or 8) directly from ONNX input tensor shape [B, N, 3, 168, 224]!
+        let num_cameras = session
+            .inputs()
+            .first()
+            .and_then(|inp| inp.dtype().tensor_shape())
+            .and_then(|shape| shape.get(1).copied())
+            .filter(|&d| d == 4 || d == 8)
+            .map(|d| d as usize)
+            .unwrap_or(4);
+
         let mut lut_r = [0.0f32; 256];
         let mut lut_g = [0.0f32; 256];
         let mut lut_b = [0.0f32; 256];
@@ -160,20 +169,25 @@ impl FsdCore {
         let model_name = path
             .file_name()
             .and_then(|s| s.to_str())
-            .unwrap_or("tesla_fsd_v2_fp16.onnx")
+            .unwrap_or("tesla_fsd_v2_2_8cam_fp16.onnx")
             .to_string();
 
         Ok(Self {
             _env: env,
             session,
+            num_cameras,
             model_name,
             provider_name,
-            img_buf: vec![0.0f32; TOTAL_IMG_FLOATS],
+            img_buf: vec![0.0f32; num_cameras * CAM_FLOATS],
             gru_hidden: vec![0.0f32; GRU_DIM],
             lut_r,
             lut_g,
             lut_b,
         })
+    }
+
+    pub fn num_cameras(&self) -> usize {
+        self.num_cameras
     }
 
     pub fn model_name(&self) -> &str {
@@ -351,11 +365,11 @@ impl FsdCore {
         (steer, 0.0, 0.0)
     }
 
-    /// Execute one complete zero-copy FSD v2 perception + temporal memory + Pure Pursuit tick.
+    /// Execute one complete zero-copy FSD v2/v2.2 perception (4-cam or 8-cam 360°) + GRU + Pure Pursuit tick.
     #[allow(clippy::too_many_arguments)]
     pub fn step_raw(
         &mut self,
-        cams: [&[u8]; NUM_CAMS],
+        cams: &[&[u8]],
         width: usize,
         height: usize,
         channels: usize,
@@ -366,6 +380,13 @@ impl FsdCore {
         red_light: bool,
     ) -> Result<FsdOutput, String> {
         let t_all = Instant::now();
+        if cams.len() != self.num_cameras {
+            return Err(format!(
+                "Camera count mismatch: got {} cameras, model expects {}",
+                cams.len(),
+                self.num_cameras
+            ));
+        }
 
         for (i, raw) in cams.iter().enumerate() {
             self.write_camera_plane(i, raw, width, height, channels)?;
@@ -386,7 +407,7 @@ impl FsdCore {
 
         let t_inf = Instant::now();
         let img_tensor = TensorRef::from_array_view(
-            ([1usize, NUM_CAMS, 3, IMG_H, IMG_W], self.img_buf.as_slice()),
+            ([1usize, self.num_cameras, 3, IMG_H, IMG_W], self.img_buf.as_slice()),
         )
         .map_err(|e| format!("images tensor error: {e}"))?;
         let ego_tensor = TensorRef::from_array_view(([1usize, EGO_DIM], ego_arr.as_slice()))

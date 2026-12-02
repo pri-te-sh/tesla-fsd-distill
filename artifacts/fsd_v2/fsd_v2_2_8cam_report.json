@@ -1,0 +1,124 @@
+{
+  "version": "FSD v2.2 (8-Camera 360\u00b0 Unified Sim + Real Co-Trained)",
+  "num_cameras": 8,
+  "cameras": [
+    "front_wide",
+    "front_main",
+    "front_bumper",
+    "left_pillar",
+    "right_pillar",
+    "left_repeater",
+    "right_repeater",
+    "rear"
+  ],
+  "params": 2606202,
+  "warm_start_backbone_tensors": 240,
+  "sim_frames_total": 2400,
+  "real_train_frames": 1905,
+  "real_val_frames": 180,
+  "real_test_frames": 200,
+  "train_seconds": 1620.3,
+  "best_epoch": 14,
+  "val_sim": {
+    "loss": 2.6209,
+    "wp_lat_mae_m": 0.6888,
+    "spd_mae_mps": 1.3548,
+    "steer_mae": 0.0655,
+    "haz_acc": 0.9033
+  },
+  "val_real": {
+    "loss": 2.8229,
+    "n": 180,
+    "steer_mae": 0.0753,
+    "steer_5way_acc": 0.7778,
+    "steer_within1_acc": 0.95,
+    "pedal_3way_acc": 0.6056,
+    "teacher_hazard_agree": 0.8,
+    "per_domain": {
+      "argoverse2": {
+        "n": 81,
+        "steer_5way_acc": 0.8025,
+        "steer_within1_acc": 0.9753,
+        "pedal_3way_acc": 0.5679,
+        "teacher_hazard_agree": 0.8148,
+        "steer_mae": 0.0389
+      },
+      "carla": {
+        "n": 17,
+        "steer_5way_acc": 0.8235,
+        "steer_within1_acc": 1.0,
+        "pedal_3way_acc": 0.4706,
+        "teacher_hazard_agree": 0.8235,
+        "steer_mae": 0.028
+      },
+      "openscene_nuplan": {
+        "n": 20,
+        "steer_5way_acc": 0.85,
+        "steer_within1_acc": 0.95,
+        "pedal_3way_acc": 0.95,
+        "teacher_hazard_agree": 0.95,
+        "steer_mae": 0.0459
+      },
+      "yaak_l2d": {
+        "n": 62,
+        "steer_5way_acc": 0.7097,
+        "steer_within1_acc": 0.9032,
+        "pedal_3way_acc": 0.5806,
+        "teacher_hazard_agree": 0.7258,
+        "steer_mae": 0.1455
+      }
+    }
+  },
+  "held_out_real_200": {
+    "loss": 5.4398,
+    "n": 200,
+    "steer_mae": 0.1351,
+    "steer_5way_acc": 0.475,
+    "steer_within1_acc": 0.82,
+    "pedal_3way_acc": 0.52,
+    "teacher_hazard_agree": 0.685,
+    "per_domain": {
+      "argoverse2": {
+        "n": 50,
+        "steer_5way_acc": 0.32,
+        "steer_within1_acc": 0.78,
+        "pedal_3way_acc": 0.48,
+        "teacher_hazard_agree": 0.64,
+        "steer_mae": 0.1846
+      },
+      "carla": {
+        "n": 50,
+        "steer_5way_acc": 0.54,
+        "steer_within1_acc": 0.92,
+        "pedal_3way_acc": 0.52,
+        "teacher_hazard_agree": 0.82,
+        "steer_mae": 0.1032
+      },
+      "openscene_nuplan": {
+        "n": 50,
+        "steer_5way_acc": 0.44,
+        "steer_within1_acc": 0.78,
+        "pedal_3way_acc": 0.52,
+        "teacher_hazard_agree": 0.64,
+        "steer_mae": 0.1205
+      },
+      "yaak_l2d": {
+        "n": 50,
+        "steer_5way_acc": 0.6,
+        "steer_within1_acc": 0.8,
+        "pedal_3way_acc": 0.56,
+        "teacher_hazard_agree": 0.64,
+        "steer_mae": 0.1321
+      }
+    }
+  },
+  "onnx": {
+    "fp32_file": "artifacts/fsd_v2/tesla_fsd_v2_2_8cam_fp32.onnx",
+    "fp16_file": "artifacts/fsd_v2/tesla_fsd_v2_2_8cam_fp16.onnx",
+    "fp16_size_mb": 5.26,
+    "pytorch_onnx_max_diff": 7.153e-06,
+    "cpu_median_ms": 5.55,
+    "cpu_p95_ms": 6.4,
+    "cpu_fps": 180.1
+  }
+}

@@ -28,8 +28,12 @@ const CAMERA_NAMES: Array[String] = [
 const FSD_CAMERAS: Array[String] = [
 	"front_wide",
 	"front_main",
+	"front_bumper",
 	"left_pillar",
 	"right_pillar",
+	"left_repeater",
+	"right_repeater",
+	"rear",
 ]
 const CAM_CAPTURE_SIZE := Vector2i(128, 96)
 const FSD_CAPTURE_SIZE := Vector2i(224, 168)
@@ -344,7 +348,7 @@ func _setup_recorder_dir() -> void:
 	var proj_dir: String = ProjectSettings.globalize_path("res://")
 	var repo_dir: String = proj_dir.path_join("../..").simplify_path()
 	_rec_dir = repo_dir.path_join("data/godot_sim")
-	_fsd_v2_dir = repo_dir.path_join("data/godot_fsd_v2")
+	_fsd_v2_dir = repo_dir.path_join("data/godot_fsd_8cam")
 	_rec_run_id = "nyc_%d" % int(Time.get_unix_time_from_system())
 
 
@@ -365,7 +369,9 @@ func _setup_rust_fsd_engine() -> void:
 	if engine == null:
 		return
 	var proj_dir: String = ProjectSettings.globalize_path("res://")
-	var model_path: String = proj_dir.path_join("../../artifacts/fsd_v2/tesla_fsd_v2_1_cotrain_fp16.onnx").simplify_path()
+	var model_path: String = proj_dir.path_join("../../artifacts/fsd_v2/tesla_fsd_v2_2_8cam_fp16.onnx").simplify_path()
+	if not FileAccess.file_exists(model_path):
+		model_path = proj_dir.path_join("../../artifacts/fsd_v2/tesla_fsd_v2_1_cotrain_fp16.onnx").simplify_path()
 	if not FileAccess.file_exists(model_path):
 		model_path = proj_dir.path_join("../../artifacts/fsd_v2/tesla_fsd_v2_fp16.onnx").simplify_path()
 	if not FileAccess.file_exists(model_path):
@@ -374,7 +380,8 @@ func _setup_rust_fsd_engine() -> void:
 	if ok:
 		_rust_fsd = engine
 		use_rust_native_fsd = true
-		print("[TeslaModelY] Native Rust FSD v2 GDExtension active (%s) — zero HTTP/JPEG/Python!" % str(engine.call("get_provider_name")))
+		var n_cams: int = int(engine.call("get_num_cameras")) if engine.has_method("get_num_cameras") else 4
+		print("[TeslaModelY] Native Rust FSD GDExtension active (%s, %d-cam) — zero HTTP/JPEG/Python!" % [str(engine.call("get_provider_name")), n_cams])
 
 
 func _build_fsd_path_ribbon() -> void:
@@ -869,10 +876,8 @@ func _process(delta: float) -> void:
 		if live_cameras_enabled and _cli_collect_target <= 0:
 			_cam_frame_counter += 1
 			if _cam_frame_counter % 4 == 0:
-				var non_fsd: Array[String] = ["front_bumper", "left_repeater", "right_repeater", "rear", "cabin"]
-				var cname2: String = non_fsd[(_cam_frame_counter / 4) % non_fsd.size()]
-				cam_cameras[cname2].global_transform = interp_xf * cam_mounts[cname2].transform
-				cam_viewports[cname2].render_target_update_mode = SubViewport.UPDATE_ONCE
+				cam_cameras["cabin"].global_transform = interp_xf * cam_mounts["cabin"].transform
+				cam_viewports["cabin"].render_target_update_mode = SubViewport.UPDATE_ONCE
 	elif live_cameras_enabled:
 		_cam_frame_counter += 1
 		if _cam_frame_counter % 6 == 0:
@@ -1009,11 +1014,13 @@ func _step_rust_native_fsd() -> void:
 		_rust_fsd.call("reset_hidden")
 		_ap_reset_hidden = false
 
+	var n_cams: int = int(_rust_fsd.call("get_num_cameras")) if _rust_fsd.has_method("get_num_cameras") else 4
+	var active_cams: Array[String] = FSD_CAMERAS if n_cams == 8 else ["front_wide", "front_main", "left_pillar", "right_pillar"]
 	var bufs: Array[PackedByteArray] = []
 	var img_w: int = FSD_CAPTURE_SIZE.x
 	var img_h: int = FSD_CAPTURE_SIZE.y
 	var channels: int = 3
-	for cname in FSD_CAMERAS:
+	for cname in active_cams:
 		var vp: SubViewport = cam_viewports[cname]
 		var img: Image = vp.get_texture().get_image()
 		if img == null or img.is_empty():
@@ -1032,12 +1039,21 @@ func _step_rust_native_fsd() -> void:
 
 	var nav_cmd: int = expert.next_nav_cmd if expert != null else 0
 	var red_light: bool = expert.last_red_light if expert != null else false
-	var res: Variant = _rust_fsd.call(
-		"step_from_raw_rgb",
-		bufs[0], bufs[1], bufs[2], bufs[3],
-		img_w, img_h, channels,
-		speed_kmh, nav_cmd, current_steer_norm, yaw_rate_deg, red_light
-	)
+	var res: Variant
+	if _rust_fsd.has_method("step_from_raw_rgb_multi"):
+		res = _rust_fsd.call(
+			"step_from_raw_rgb_multi",
+			bufs,
+			img_w, img_h, channels,
+			speed_kmh, nav_cmd, current_steer_norm, yaw_rate_deg, red_light
+		)
+	else:
+		res = _rust_fsd.call(
+			"step_from_raw_rgb",
+			bufs[0], bufs[1], bufs[2], bufs[3],
+			img_w, img_h, channels,
+			speed_kmh, nav_cmd, current_steer_norm, yaw_rate_deg, red_light
+		)
 	if typeof(res) != TYPE_DICTIONARY or not bool(res.get("ok", false)):
 		autopilot_status = "RUST FSD ERR"
 		return
@@ -1249,7 +1265,7 @@ func _record_fsd_v2_snapshot() -> void:
 	recorded_frames += 1
 	var fid: String = "%s_s%02d_f%05d" % [_rec_run_id, _cli_collect_seq_id, recorded_frames]
 	var cam_rel_paths: Dictionary = {}
-	var rel_root: String = "data/godot_fsd_v2_r2" if _cli_dagger_r2 else "data/godot_fsd_v2"
+	var rel_root: String = "data/godot_fsd_v2_r2" if _cli_dagger_r2 else "data/godot_fsd_8cam"
 
 	for cname in FSD_CAMERAS:
 		var vp: SubViewport = cam_viewports[cname]
