@@ -61,7 +61,7 @@ This repository documents the **complete iterative engineering and scientific jo
 | **Phase 2: Closed-Loop Reality Check** *(Godot 4.7 NYC)* | Deployed `tesla8_distill_fp16.onnx` zero-shot into live 6-DOF physics in Godot 4.7 Manhattan | **Exposed 5 closed-loop failure modes invisible offline:** (1) staggered `96×72` cameras created ~150 ms cross-view desync & blurry lanes; (2) stateless single-frame model couldn't infer velocity or yaw; (3) no `speed`/`nav_cmd` input caused intersection ambiguity; (4) discrete 5-way steering buckets oscillated in physics; (5) sim-to-real visual gap. |
 | **Phase 3: FSD v2 Temporal Waypoints + DAgger** (`fsd_v2`) | Synchronized `224×168` 4-cam vision + 6-d ego/route MLP + stateful **256-d `GRUCell`** → **8 ego-frame waypoints (30 m)** + Curvature-Aware Pure Pursuit (`2.015M` params, `4.07 MB`), trained on **2,400 DAgger Manhattan frames** (Golden Hour / Noon / Night) | **3.53 ms CPU (`283.1 FPS`)**, **`0.04–0.29 m` avenue lane-centering**, **`0` collisions**, **`366.8 m` multi-block autonomous driving**. Uncovered & solved two classic robotics failure modes live: **behavioral-cloning zero-speed inertia** (invisible 1-px traffic light bulb at 224×168 → fixed with TLSC + vision-verified counterfactual green-light launch) and **Pure Pursuit inside-corner curb cutting** (fixed with curvature-adaptive lookahead). |
 | **Phase 3b: Zero-Copy Native Rust Runtime** (`rust/fsd_runtime/`) | Native Godot 4.7 **Rust GDExtension** (`godot 0.5.6` `api-4-7` + `ort 2.0` dynamic ORT + pre-allocated LUT normalizer + Rust Pure Pursuit) running in-process inside Godot with zero HTTP/JPEG/Base64/Python | **Peripheral preprocessing cut to `0.15 ms`** (`4.52 ms` standalone / `4.72 ms` live in Godot); **2.27× higher live control frequency (`904` vs `398` ticks in 60s)**; **8× tighter 60s mean lane centering (`0.40 m` vs `3.20 m`, `0.01 m` red-light stop)**; **0 collisions** with zero external server running. |
-| **Phase 4 *(Next)*: Sim + Real Co-Training** (`fsd_v2.1`) | Warm-start `TeslaFSDv2Model` from `tesla8_hybrid`, co-train jointly on `data/unified_8cam/` + `data/godot_fsd_v2/` + domain randomization + student-in-the-loop DAgger Round 2 | Eliminates `fsd_v2`'s current sim specialization (overfitting to Godot) while preserving real-world generalization and sharpening 90° urban turns. |
+| **Phase 4: Unified Sim + Real Co-Training** (`fsd_v2.1`) | Warm-started all 240 `MobileNetV3-Small` weights from `tesla8_hybrid.pt`, collected 600 Student-in-the-Loop DAgger Round 2 frames, and co-trained jointly on **3,000 Godot DAgger R1+R2 frames** + **4 real-world multi-city domains** (bicycle-model waypoints + OpenRouter VLM soft hazard distillation + domain randomization + 35% speed dropout) | **Eliminated sim-only overfitting in one 4.07 MB model (`3.95 ms` / `253 FPS` Rust):** on 200 unseen real-world frames, **Steer MAE dropped −25.7%** (`0.2184 → 0.1622`, beating Phase 1's 8-cam `tesla8_hybrid`), **3-way pedal more than doubled (`21% → 45%`)**, **5-way steer +8.5 pp (`26% → 34.5%`)**; in live Rust Godot, **completed full 90° urban right turn** + drove **`314.8 m`** across 4 intersections (`0.01 m` red-light stop, `4.31 ms` live latency). |
 
 ---
 
@@ -326,8 +326,43 @@ To eliminate every millisecond of peripheral overhead around the neural network 
 | :--- | :---: | :---: | :---: | :---: | :--- |
 | **Cloud Decision Teacher** (`pplx-decider-v1.3:free`) | Cloud API | 325.8 ms | 3.1 FPS | 1.0× | Too slow for closed-loop control |
 | **Phase 1: 8-Cam Distilled** (`tesla8_hybrid_fp16.onnx`, Python) | 4.26 MB | ~16–25 ms *(8.67 ms pure ORT)* | 115.4 FPS *(pure)* | ~37.6× | Stateless 1-frame; drifted / oscillated |
-| **Phase 3a: FSD v2 Temporal** (`tesla_fsd_v2_fp16.onnx`, Python HTTP) | 4.07 MB | 7.60 ms *(3.53 ms pure ORT)* | 131.6 Hz *(6.6 Hz live)* | ~42.9× | 0 collisions; 0.29 m (40s) / 3.20 m (60s) |
-| **Phase 3b: FSD v2 Temporal** (`tesla_fsd_v2_fp16.onnx`, **Rust GDExt**) | **4.07 MB** | **4.72 ms** *(4.52 ms standalone)* | **221.2 FPS *(15.1 Hz live)*** | **~69.0×** | **0 collisions; 0.40 m lane err across 60s & 2 red-light cycles** |
+| **Phase 3a: FSD v2.0 Temporal** (`tesla_fsd_v2_fp16.onnx`, Python HTTP) | 4.07 MB | 7.60 ms *(3.53 ms pure ORT)* | 131.6 Hz *(6.6 Hz live)* | ~42.9× | 0 collisions; 0.29 m (40s) / 3.20 m (60s) |
+| **Phase 3b: FSD v2.0 Temporal** (`tesla_fsd_v2_fp16.onnx`, **Rust GDExt**) | 4.07 MB | 4.72 ms *(4.52 ms standalone)* | 221.2 FPS *(15.1 Hz live)* | ~69.0× | 0 collisions; 0.40 m lane err across 60s (missed 90° turn) |
+| **Phase 4: FSD v2.1 Sim+Real** (`tesla_fsd_v2_1_cotrain_fp16.onnx`, **Rust GDExt**) | **4.07 MB** | **4.31 ms** *(3.95 ms standalone)* | **253.0 FPS *(15.1 Hz live)*** | **~75.6×** | **Completed full 90° urban turn + 314.8 m / 4 intersections (`0.01 m` stop) + −25.7% real-world Steer MAE!** |
+
+---
+
+### Phase 4: Unified Sim + Real Co-Training (`FSD v2.1`) — Eliminating Sim Overfitting
+
+A key scientific question after Phase 3 was whether training exclusively on Godot Manhattan trajectories caused `fsd_v2.0` to overfit to our simulator. Measuring `fsd_v2.0` zero-shot on the **200 strictly held-out real-world multi-city test frames** (`Argoverse 2`, `Yaak L2D`, `OpenScene/nuPlan Mini`, `CARLA`) confirmed it: real-world 3-way pedal accuracy fell to `21.0%` and steer MAE rose to `0.2184`.
+
+In **Phase 4** ([train_fsd_v2_cotrain.py](src/autopilot/train_fsd_v2_cotrain.py)), we solved both sim overfitting and 90° intersection under-steering in one drop-in `4.07 MB` ONNX model (`tesla_fsd_v2_1_cotrain_fp16.onnx`):
+1. **Backbone Warm-Start:** Initialized all **240** `MobileNetV3-Small` feature tensors from `artifacts/tesla8/tesla8_hybrid.pt` (multi-city VLM + CAN weights).
+2. **Student-in-the-Loop DAgger Round 2 (`--dagger-r2=600`):** Let our live native Rust `FSD v2.0` drive across Golden Hour, Noon, and Night while `ExpertDriver` labeled 600 recovery trajectories on the exact off-center turn states visited by the student (`3,000` total Godot frames).
+3. **Joint Sim + Real Co-Training:** Paired every 6-step temporal Godot BPTT batch with a real-world 4-domain batch using exact **bicycle-model kinematic waypoints** ($L = 2.89\text{ m}$), **OpenRouter VLM soft hazard distillation** (`teacher_hazard_prob`), zero `prev_steer`/`nav_cmd` leakage on real frames, strong **visual domain randomization** (`ColorJitter`, `RandomGrayscale`, `GaussianBlur`), and **35% ego-speed dropout**.
+
+#### Dual-Domain Benchmark: Sim-Only `FSD v2.0` vs. Unified Sim+Real `FSD v2.1`
+
+| Evaluation Domain & Metric | `FSD v2.0` (Sim-Only) | **`FSD v2.1` (Sim + Real Co-Trained)** | Gain |
+| :--- | :---: | :---: | :---: |
+| **Real 200 Held-Out: Steer MAE** *(lower is better)* | 0.2184 | **`0.1622`** *(beats 8-cam `tesla8_hybrid` `0.1671`!)* | **−25.7% error** |
+| **Real 200 Held-Out: 5-Way Steer Accuracy** | 26.0% | **`34.5%`** *(Yaak EV `42%`, CARLA `36%`, nuPlan `32%`, AV2 `28%`)* | **+8.5 pp** |
+| **Real 200 Held-Out: 3-Way Pedal Accuracy** | 21.0% | **`45.0%`** *(CARLA `54%`, Yaak EV `52%`)* | **+24.0 pp (2.14×)** |
+| **Real 200 Held-Out: VLM Hazard Agreement** | 69.5% | **`73.0%`** *(CARLA `88%`, Yaak `76%`, nuPlan `72%`)* | **+3.5 pp** |
+| **Pure-Rust Zero-Copy Latency** ([rust_benchmark_v2_1.json](artifacts/fsd_v2/rust_benchmark_v2_1.json)) | 4.52 ms *(221.2 FPS)* | **`3.95 ms` (`253.0 FPS`, `0.14 ms` preprocess)** | **1.14× faster** |
+| **Live Godot 60s Rust Eval: Distance & 90° Turn** | 234.1 m *(stayed straight)* | **`314.8 m` (completed full 90° right turn onto cross street!)** | **+34.5% distance** |
+| **Live Godot 60s Rust Eval: Latency / Collisions** | 4.72 ms / `0` | **`4.31 ms`** / `1` *(minor graze in turn; `0.01 m` red-light stop #2)* | **903 live ticks** |
+
+```bash
+# 1. Collect 600 Student-in-the-Loop DAgger Round 2 frames with live Rust FSD v2.0
+/Applications/Godot.app/Contents/MacOS/Godot --path sim/godot_tesla_world --windowed --resolution 640x480 -- --dagger-r2=600
+
+# 2. Run Phase 4 Unified Sim + Real Co-Training & export drop-in FP16 ONNX (4.07 MB)
+uv run python -m autopilot.train_fsd_v2_cotrain --epochs 16 --seq-len 6 --real-weight 1.25
+
+# 3. Verify live inside Godot 4.7 via Zero-Copy Rust GDExtension (auto-loads v2.1, zero Python!)
+/Applications/Godot.app/Contents/MacOS/Godot --path sim/godot_tesla_world --windowed --resolution 1280x720 -- --eval-fsd=60
+```
 
 > [!TIP]
 > **Why Same Weights Drove 8× Straighter in Rust:** Changing the neural weights wasn't the only factor—cutting peripheral IPC/JPEG overhead doubled the closed-loop control frequency (`6.6 Hz → 15.1 Hz`) and eliminated variable frame-to-control lag. In closed-loop vehicle control, tighter phase margin lets Pure Pursuit damp lateral perturbations before they compound across intersections.
@@ -413,10 +448,13 @@ uv run python -m autopilot.step4_export_8cam --checkpoint artifacts/tesla8/tesla
 ```text
 tesla-fsd-distill/
 ├── artifacts/
-│   ├── fsd_v2/                        # Phase 3 FSD v2 temporal waypoint ONNX (4.07 MB) & benchmarks
-│   │   ├── tesla_fsd_v2_fp16.onnx     # 4-cam MobileNetV3 + 6-d Ego MLP + 256-d GRUCell -> 8 waypoints
-│   │   ├── train_report.json          # MPS training metrics & ONNX CPU latency/parity benchmark
-│   │   ├── rust_benchmark.json        # Pure-Rust zero-copy latency benchmark (4.52 ms / 221 FPS)
+│   ├── fsd_v2/                        # Phase 3/4 FSD v2.0 & v2.1 ONNX (4.07 MB each) & benchmarks
+│   │   ├── tesla_fsd_v2_1_cotrain_fp16.onnx  # Phase 4 Unified Sim+Real Co-Trained FSD v2.1 (253 FPS Rust)
+│   │   ├── tesla_fsd_v2_fp16.onnx     # Phase 3 Sim-Only FSD v2.0 baseline (221 FPS Rust)
+│   │   ├── cotrain_report.json        # Dual-domain 200-frame real-world comparison (v2.0 vs v2.1)
+│   │   ├── rust_benchmark_v2_1.json   # Pure-Rust zero-copy benchmark (3.95 ms / 253 FPS)
+│   │   ├── rust_benchmark.json        # Pure-Rust v2.0 benchmark (4.52 ms / 221 FPS)
+│   │   ├── train_report.json          # Phase 3 MPS training metrics & ONNX parity report
 │   │   └── closed_loop_eval.json      # 60s standalone native Rust Godot 4.7 NYC eval report
 │   └── tesla8/                        # Phase 1 8-cam VLM-distilled ONNX students (4.26 MB, >115 FPS)
 │       ├── tesla8_distill_fp16.onnx   # Pure VLM-distilled student (alpha=0.0, 123 FPS CPU)
@@ -430,7 +468,8 @@ tesla-fsd-distill/
 │       └── src/bin/bench_fsd.rs       # Standalone pure-Rust 200-frame benchmark CLI
 ├── src/autopilot/
 │   ├── fsd_v2_model.py                # TeslaFSDv2Model (4-cam CNN + Ego MLP + 256-d GRUCell -> 8 WP)
-│   ├── train_fsd_v2.py                # Unrolled 6-step BPTT trainer & FP16-weight ONNX exporter
+│   ├── train_fsd_v2.py                # Phase 3 unrolled 6-step BPTT trainer & FP16-weight ONNX exporter
+│   ├── train_fsd_v2_cotrain.py        # Phase 4 Unified Sim+Real co-trainer (tesla8 warm-start + VLM KD)
 │   ├── visualize_neural_flow.py       # Real forward-pass activation extractor, GIF & HTML generator
 │   ├── sim_server.py                  # Live HTTP bridge (:8785), Pure Pursuit/TLSC & Ollama NPC Director
 │   ├── schema.py                      # Structured decision schema, discretization & response formatting

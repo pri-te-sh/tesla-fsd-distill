@@ -1,0 +1,143 @@
+{
+  "version": "FSD v2.1 (Unified Sim + Real Co-Trained)",
+  "params": 2015093,
+  "warm_start_backbone_tensors": 240,
+  "sim_frames_total": 3000,
+  "real_train_frames": 704,
+  "real_val_frames": 96,
+  "real_test_frames": 200,
+  "train_seconds": 1670.3,
+  "best_epoch": 5,
+  "val_sim": {
+    "loss": 4.9137,
+    "wp_lat_mae_m": 1.6778,
+    "spd_mae_mps": 1.5546,
+    "steer_mae": 0.1596,
+    "haz_acc": 0.7933
+  },
+  "val_real": {
+    "loss": 2.3058,
+    "n": 96,
+    "steer_mae": 0.0752,
+    "steer_5way_acc": 0.5938,
+    "pedal_3way_acc": 0.5625,
+    "teacher_hazard_agree": 0.8333,
+    "per_domain": {
+      "argoverse2": {
+        "n": 31,
+        "steer_5way_acc": 0.6452,
+        "pedal_3way_acc": 0.4839,
+        "teacher_hazard_agree": 0.8065,
+        "steer_mae": 0.074
+      },
+      "carla": {
+        "n": 18,
+        "steer_5way_acc": 0.7222,
+        "pedal_3way_acc": 0.8333,
+        "teacher_hazard_agree": 0.9444,
+        "steer_mae": 0.0577
+      },
+      "openscene_nuplan": {
+        "n": 27,
+        "steer_5way_acc": 0.3704,
+        "pedal_3way_acc": 0.6667,
+        "teacher_hazard_agree": 0.8519,
+        "steer_mae": 0.0759
+      },
+      "yaak_l2d": {
+        "n": 20,
+        "steer_5way_acc": 0.7,
+        "pedal_3way_acc": 0.3,
+        "teacher_hazard_agree": 0.75,
+        "steer_mae": 0.0918
+      }
+    }
+  },
+  "held_out_real_200_comparison": {
+    "v2_0_sim_only": {
+      "loss": 5.6041,
+      "n": 200,
+      "steer_mae": 0.2184,
+      "steer_5way_acc": 0.26,
+      "pedal_3way_acc": 0.21,
+      "teacher_hazard_agree": 0.695,
+      "per_domain": {
+        "argoverse2": {
+          "n": 50,
+          "steer_5way_acc": 0.22,
+          "pedal_3way_acc": 0.22,
+          "teacher_hazard_agree": 0.64,
+          "steer_mae": 0.2885
+        },
+        "carla": {
+          "n": 50,
+          "steer_5way_acc": 0.2,
+          "pedal_3way_acc": 0.18,
+          "teacher_hazard_agree": 0.84,
+          "steer_mae": 0.1888
+        },
+        "openscene_nuplan": {
+          "n": 50,
+          "steer_5way_acc": 0.28,
+          "pedal_3way_acc": 0.18,
+          "teacher_hazard_agree": 0.66,
+          "steer_mae": 0.1682
+        },
+        "yaak_l2d": {
+          "n": 50,
+          "steer_5way_acc": 0.34,
+          "pedal_3way_acc": 0.26,
+          "teacher_hazard_agree": 0.64,
+          "steer_mae": 0.2281
+        }
+      }
+    },
+    "v2_1_cotrained": {
+      "loss": 4.7291,
+      "n": 200,
+      "steer_mae": 0.1622,
+      "steer_5way_acc": 0.345,
+      "pedal_3way_acc": 0.45,
+      "teacher_hazard_agree": 0.73,
+      "per_domain": {
+        "argoverse2": {
+          "n": 50,
+          "steer_5way_acc": 0.28,
+          "pedal_3way_acc": 0.38,
+          "teacher_hazard_agree": 0.56,
+          "steer_mae": 0.2237
+        },
+        "carla": {
+          "n": 50,
+          "steer_5way_acc": 0.36,
+          "pedal_3way_acc": 0.54,
+          "teacher_hazard_agree": 0.88,
+          "steer_mae": 0.107
+        },
+        "openscene_nuplan": {
+          "n": 50,
+          "steer_5way_acc": 0.32,
+          "pedal_3way_acc": 0.36,
+          "teacher_hazard_agree": 0.72,
+          "steer_mae": 0.1403
+        },
+        "yaak_l2d": {
+          "n": 50,
+          "steer_5way_acc": 0.42,
+          "pedal_3way_acc": 0.52,
+          "teacher_hazard_agree": 0.76,
+          "steer_mae": 0.1779
+        }
+      }
+    }
+  },
+  "onnx": {
+    "fp32_file": "artifacts/fsd_v2/tesla_fsd_v2_1_cotrain_fp32.onnx",
+    "fp16_file": "artifacts/fsd_v2/tesla_fsd_v2_1_cotrain_fp16.onnx",
+    "fp16_size_mb": 4.07,
+    "pytorch_onnx_max_diff": 8.583e-06,
+    "cpu_median_ms": 4.8,
+    "cpu_p95_ms": 6.86,
+    "cpu_fps": 208.3
+  }
+}

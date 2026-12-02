@@ -1,0 +1,16 @@
+{
+  "model": "tesla_fsd_v2_1_cotrain_fp16.onnx",
+  "provider": "rust-ort-cpu (auto)",
+  "runs": 200,
+  "preprocess_median_ms": 0.14,
+  "inference_median_ms": 3.78,
+  "total_median_ms": 3.95,
+  "total_p95_ms": 5.2,
+  "total_p99_ms": 5.8,
+  "fps": 253.0,
+  "sample_steer": -0.112,
+  "sample_throttle": 0.0,
+  "sample_brake": 0.409,
+  "sample_target_speed_kmh": 29.1,
+  "sample_hazard_prob": 0.016
+}

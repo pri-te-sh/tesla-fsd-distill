@@ -115,6 +115,8 @@ var _fsd_ribbon_inst: MeshInstance3D = null
 
 var _cli_collect_target: int = 0
 var _cli_collect_seq_id: int = 0
+var _cli_dagger_r2: bool = false
+var _cli_r2_stuck_t: float = 0.0
 var _cli_eval_duration_s: float = 0.0
 var _cli_eval_elapsed_s: float = 0.0
 var _cli_eval_dist_m: float = 0.0
@@ -363,7 +365,9 @@ func _setup_rust_fsd_engine() -> void:
 	if engine == null:
 		return
 	var proj_dir: String = ProjectSettings.globalize_path("res://")
-	var model_path: String = proj_dir.path_join("../../artifacts/fsd_v2/tesla_fsd_v2_fp16.onnx").simplify_path()
+	var model_path: String = proj_dir.path_join("../../artifacts/fsd_v2/tesla_fsd_v2_1_cotrain_fp16.onnx").simplify_path()
+	if not FileAccess.file_exists(model_path):
+		model_path = proj_dir.path_join("../../artifacts/fsd_v2/tesla_fsd_v2_fp16.onnx").simplify_path()
 	if not FileAccess.file_exists(model_path):
 		return
 	var ok: bool = bool(engine.call("load_model", model_path, 0, "cpu"))
@@ -443,6 +447,19 @@ func _parse_cli_automation_args() -> void:
 				autopilot_status = "EXPERT DAgger COLLECT"
 				DirAccess.make_dir_recursive_absolute(_fsd_v2_dir.path_join("frames"))
 				print("[FSD-COLLECT] Starting automated DAgger collection target=%d -> %s" % [_cli_collect_target, _fsd_v2_dir])
+		elif arg.begins_with("--dagger-r2="):
+			_cli_collect_target = int(arg.split("=")[1])
+			if _cli_collect_target > 0:
+				_cli_dagger_r2 = true
+				Engine.time_scale = 1.5
+				autopilot_enabled = true
+				_ap_reset_hidden = true
+				recording_enabled = true
+				autopilot_status = "STUDENT DAgger R2 COLLECT"
+				var proj_d: String = ProjectSettings.globalize_path("res://")
+				_fsd_v2_dir = proj_d.path_join("../../data/godot_fsd_v2_r2").simplify_path()
+				DirAccess.make_dir_recursive_absolute(_fsd_v2_dir.path_join("frames"))
+				print("[FSD-DAGGER-R2] Student-in-the-loop DAgger target=%d -> %s" % [_cli_collect_target, _fsd_v2_dir])
 		elif arg.begins_with("--eval-fsd="):
 			_cli_eval_duration_s = float(arg.split("=")[1])
 			if _cli_eval_duration_s > 0.0:
@@ -672,6 +689,28 @@ func _physics_process(delta: float) -> void:
 			_skipped_stationary_gap = false
 			_post_teleport_skip = 3
 			print("[FSD-COLLECT] Unstuck watchdog triggered -> fresh Manhattan block (seq=%d)" % _cli_collect_seq_id)
+		elif _cli_dagger_r2 and _cli_collect_target > 0:
+			var r2_err: float = float(_last_expert_info.get("lane_error_m", 0.0))
+			var r2_red: bool = bool(_last_expert_info.get("red_light", false))
+			if (speed_kmh < 1.2 and not r2_red) or r2_err > 7.5:
+				_cli_r2_stuck_t += delta
+			else:
+				_cli_r2_stuck_t = maxf(0.0, _cli_r2_stuck_t - delta * 2.0)
+			if _cli_r2_stuck_t > 2.2 or r2_err > 10.0:
+				_cli_r2_stuck_t = 0.0
+				_pending_teleport_xform = expert.compute_fresh_spawn_transform()
+				_pending_custom_teleport = true
+				_ap_reset_hidden = true
+				sleeping = false
+				steering = 0.0
+				engine_force = 0.0
+				brake = 0.0
+				_imu_ready = false
+				_cli_collect_seq_id += 1
+				_consecutive_stopped_recorded = 0
+				_skipped_stationary_gap = false
+				_post_teleport_skip = 3
+				print("[FSD-DAGGER-R2] Resetting student to fresh Manhattan block (seq=%d, err=%.1fm)" % [_cli_collect_seq_id, r2_err])
 
 	if expert_enabled and not _last_expert_info.is_empty():
 		target_steer_godot = clampf(-float(_last_expert_info["act_steer"]), -1.0, 1.0) * max_steer_rad
@@ -1201,7 +1240,8 @@ func _record_fsd_v2_snapshot() -> void:
 		_consecutive_stopped_recorded = 0
 
 	# Cycle lighting presets across Golden Hour / Noon / Night so vision generalizes across all 3!
-	if world_ref != null and recorded_frames > 0 and (recorded_frames % 400) == 0:
+	var light_every: int = 200 if _cli_dagger_r2 else 400
+	if world_ref != null and recorded_frames > 0 and (recorded_frames % light_every) == 0:
 		var next_l: int = (int(world_ref.get("lighting_preset_index")) + 1) % 3
 		world_ref.call("apply_lighting_preset", next_l)
 		_cli_collect_seq_id += 1
@@ -1209,6 +1249,7 @@ func _record_fsd_v2_snapshot() -> void:
 	recorded_frames += 1
 	var fid: String = "%s_s%02d_f%05d" % [_rec_run_id, _cli_collect_seq_id, recorded_frames]
 	var cam_rel_paths: Dictionary = {}
+	var rel_root: String = "data/godot_fsd_v2_r2" if _cli_dagger_r2 else "data/godot_fsd_v2"
 
 	for cname in FSD_CAMERAS:
 		var vp: SubViewport = cam_viewports[cname]
@@ -1217,7 +1258,7 @@ func _record_fsd_v2_snapshot() -> void:
 			return
 		var abs_path: String = _fsd_v2_dir.path_join("frames/%s_%s.jpg" % [fid, cname])
 		img.save_jpg(abs_path, 0.85)
-		cam_rel_paths[cname] = "data/godot_fsd_v2/frames/%s_%s.jpg" % [fid, cname]
+		cam_rel_paths[cname] = "%s/frames/%s_%s.jpg" % [rel_root, fid, cname]
 
 	var wps_arr: Array = []
 	var wps_raw: Array[Vector2] = _last_expert_info["waypoints_ego"]

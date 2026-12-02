@@ -1,12 +1,12 @@
 {
-  "avg_speed_kmh": 14.0,
-  "collisions": 0,
-  "distance_driven_m": 234.1,
+  "avg_speed_kmh": 18.9,
+  "collisions": 1,
+  "distance_driven_m": 314.8,
   "duration_s": 60.0,
-  "inference_calls": 904,
-  "mean_bridge_latency_ms": 4.72,
-  "mean_lane_error_m": 0.4,
-  "min_obstacle_clearance_m": 9.12,
-  "model": "tesla_fsd_v2_fp16.onnx",
+  "inference_calls": 903,
+  "mean_bridge_latency_ms": 4.31,
+  "mean_lane_error_m": 1.14,
+  "min_obstacle_clearance_m": 0.13,
+  "model": "tesla_fsd_v2_1_cotrain_fp16.onnx",
   "runtime": "rust-gdextension"
 }

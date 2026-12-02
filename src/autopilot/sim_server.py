@@ -792,8 +792,9 @@ def make_handler(engine: AutopilotEngine, director: LocalDualAINPCDirector):
 
 
 def find_default_onnx() -> Path | None:
-    # Prefer the temporal waypoint FSD v2 model trained on Godot DAgger trajectories first!
+    # Prefer Unified Sim+Real Co-Trained FSD v2.1 first, then FSD v2.0, then Phase 1 8-cam models!
     for candidate in (
+        FSD_V2_DIR / "tesla_fsd_v2_1_cotrain_fp16.onnx",
         FSD_V2_DIR / "tesla_fsd_v2_fp16.onnx",
         FSD_V2_DIR / "tesla_fsd_v2_fp32.onnx",
         TESLA8_DIR / "tesla8_hybrid_fp16.onnx",
