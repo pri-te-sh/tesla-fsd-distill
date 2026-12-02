@@ -1,23 +1,31 @@
-# tesla-fsd-distill
+<p align="center">
+  <img src="docs/assets/hero_logo.jpg" alt="tesla-fsd-distill — 8-Camera Surround Vision Distillation" width="100%" />
+</p>
 
-**Distilling Multi-Camera Vision-Language Driving Decisions into a 4.26 MB, >115 FPS CPU Model — Tested Closed-Loop in a 3D Godot NYC Simulator**
+<h3 align="center">
+  Distilling Multi-Camera Vision-Language Driving Decisions into a 4.26 MB, &gt;115 FPS CPU Model — Tested Closed-Loop in a 3D Godot NYC Simulator
+</h3>
 
-[![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![PyTorch](https://img.shields.io/badge/PyTorch-2.5+-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
-[![ONNX Runtime](https://img.shields.io/badge/ONNX_Runtime-CPU_>115_FPS-005CED?logo=onnx&logoColor=white)](https://onnxruntime.ai/)
-[![Godot 4.7](https://img.shields.io/badge/Godot-4.7_Simulator-478CBF?logo=godotengine&logoColor=white)](https://godotengine.org/)
-[![Model Size](https://img.shields.io/badge/FP16_ONNX-4.26_MB_(2.11M_params)-10B981)](#student-architecture--fp16-onnx-compression)
+<p align="center">
+  <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white" alt="Python 3.12" /></a>
+  <a href="https://pytorch.org/"><img src="https://img.shields.io/badge/PyTorch-2.5+-EE4C2C?logo=pytorch&logoColor=white" alt="PyTorch" /></a>
+  <a href="https://onnxruntime.ai/"><img src="https://img.shields.io/badge/ONNX_Runtime-CPU_>115_FPS-005CED?logo=onnx&logoColor=white" alt="ONNX Runtime >115 FPS" /></a>
+  <a href="https://godotengine.org/"><img src="https://img.shields.io/badge/Godot-4.7_Simulator-478CBF?logo=godotengine&logoColor=white" alt="Godot 4.7" /></a>
+  <a href="#2-student-architecture--fp16-onnx-compression"><img src="https://img.shields.io/badge/FP16_ONNX-4.26_MB_(2.11M_params)-10B981" alt="4.26 MB FP16 ONNX" /></a>
+</p>
 
 > [!NOTE]
 > **Unofficial Research Experiment:** This project is an independent open-source study inspired by Tesla's 8-camera surround-vision FSD architecture. It is not affiliated with, endorsed by, or connected to Tesla, Inc.
 
 ---
 
+<h2 align="center">Live Closed-Loop Autopilot Demo (CPU ONNX in Godot 4.7 NYC)</h2>
+
 <p align="center">
-  <img src="docs/assets/sim_manhattan_crosswalk.jpg" alt="Tesla Model Y Juniper on distilled 8-camera ONNX Autopilot in Godot 4.7 NYC Manhattan" width="100%" />
+  <img src="docs/assets/autopilot_demo.gif" alt="Live closed-loop Autopilot driving Tesla Model Y Juniper in Godot 4.7 NYC Manhattan using 4.26 MB ONNX model" width="100%" />
 </p>
 <p align="center">
-  <em>Closed-loop Autopilot running <code>tesla8_distill_fp16.onnx</code> (~8 ms CPU inference, 16 ms end-to-end HTTP) inside the infinite-streaming Godot 4.7 NYC Manhattan simulator with a live 9-camera HW4 vision wall, 6-DOF IMU dynamics HUD, and a dual-model local Ollama AI City Director.</em>
+  <em>Closed-loop Autopilot running <code>tesla8_distill_fp16.onnx</code> (~8 ms CPU inference, ~16–25 ms end-to-end HTTP) inside the infinite-streaming Godot 4.7 NYC Manhattan simulator with a live 9-camera HW4 vision wall, 6-DOF IMU dynamics HUD, and a dual-model local Ollama AI City Director.</em>
 </p>
 
 ---
@@ -196,10 +204,11 @@ All metrics below are measured on the **200 held-out multi-city test frames** (5
 Evaluating offline accuracy on static frames is not enough—small steering biases or braking delays compound in closed loop. We built a full 3D **Tesla Model Y Juniper (HW4)** testbed in **Godot 4.7** ([sim/godot_tesla_world/](sim/godot_tesla_world/)) to stress-test the distilled ONNX models live in dense urban traffic.
 
 <p align="center">
-  <img src="docs/assets/sim_intersection_bus.jpg" alt="Distilled Autopilot detecting a crossing city bus and pedestrian in NYC Manhattan" width="100%" />
+  <img src="docs/assets/sim_manhattan_crosswalk.jpg" alt="Golden hour NYC crosswalk Autopilot run with 9-camera suite and 6-DOF IMU HUD" width="49%" />
+  <img src="docs/assets/sim_intersection_bus.jpg" alt="Distilled Autopilot detecting a crossing city bus and pedestrian in NYC Manhattan" width="49%" />
 </p>
 <p align="center">
-  <em>Live intersection stress test: as an MTA bus, blue sedan, and pedestrian cross ahead, the distilled 8-camera model raises hazard probability (<code>Haz 39%</code>) and scene risk (<code>Risk 0.75</code>) in real time across the 9-camera HW4 surround suite.</em>
+  <em>Left: Cruising past pedestrians at a golden-hour Midtown crosswalk (<code>16.3 ms</code>, <code>Haz 12%</code>). Right: Live intersection stress test as an MTA bus, blue sedan, and pedestrian cross ahead—the distilled 8-camera student raises hazard probability (<code>Haz 39%</code>) and scene risk (<code>Risk 0.75</code>) in real time.</em>
 </p>
 
 ### Simulator Engineering Highlights
@@ -321,7 +330,7 @@ tesla-fsd-distill/
 ├── sim/
 │   ├── assets_src/                    # Procedural Blender Model Y Juniper & PBR texture generators
 │   └── godot_tesla_world/             # Godot 4.7 infinite NYC Manhattan 9-cam + 6-DOF IMU simulator
-├── docs/assets/                       # Simulator screenshots
+├── docs/assets/                       # Hero banner logo, live Autopilot demo GIF & screenshots
 ├── .env.example                       # Optional OpenRouter / Ollama configuration template
 └── pyproject.toml                     # uv / Python 3.12 project definition
 ```
