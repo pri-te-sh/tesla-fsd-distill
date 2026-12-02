@@ -102,6 +102,9 @@ var _ap_brake_cmd: float = 0.0
 var _ap_reset_hidden: bool = true
 var _ap_predicted_wps: Array[Vector2] = []
 var _ap_hazard_prob: float = 0.0
+var _rust_fsd: Variant = null
+var use_rust_native_fsd: bool = false
+var _force_http_backend: bool = false
 
 # --- Expert Manhattan Driver & DAgger / Eval Modes ---
 var expert: ExpertDriver = null
@@ -191,6 +194,7 @@ func _ready() -> void:
 	_setup_recorder_dir()
 	_setup_expert_driver()
 	_parse_cli_automation_args()
+	_setup_rust_fsd_engine()
 
 
 func _build_chassis_and_wheels() -> void:
@@ -349,6 +353,26 @@ func _setup_expert_driver() -> void:
 	expert.setup(self, world_ref)
 
 
+func _setup_rust_fsd_engine() -> void:
+	## Load the zero-copy native Rust GDExtension (`RustFsdEngine`) if compiled & present!
+	if _force_http_backend:
+		return
+	if not ClassDB.class_exists(&"RustFsdEngine"):
+		return
+	var engine: Variant = ClassDB.instantiate(&"RustFsdEngine")
+	if engine == null:
+		return
+	var proj_dir: String = ProjectSettings.globalize_path("res://")
+	var model_path: String = proj_dir.path_join("../../artifacts/fsd_v2/tesla_fsd_v2_fp16.onnx").simplify_path()
+	if not FileAccess.file_exists(model_path):
+		return
+	var ok: bool = bool(engine.call("load_model", model_path, 0, "cpu"))
+	if ok:
+		_rust_fsd = engine
+		use_rust_native_fsd = true
+		print("[TeslaModelY] Native Rust FSD v2 GDExtension active (%s) — zero HTTP/JPEG/Python!" % str(engine.call("get_provider_name")))
+
+
 func _build_fsd_path_ribbon() -> void:
 	## Glowing blue Tesla FSD driving path ribbon rendered on Layer 2 (visible to Viewer, invisible to FSD cams!)
 	_fsd_ribbon_mesh = ImmediateMesh.new()
@@ -433,6 +457,8 @@ func _parse_cli_automation_args() -> void:
 			if not _cli_demo_dir.is_empty():
 				DirAccess.make_dir_recursive_absolute(_cli_demo_dir)
 				print("[FSD-DEMO] Capturing viewport frames -> %s" % _cli_demo_dir)
+		elif arg == "--force-http":
+			_force_http_backend = true
 
 
 func _input(event: InputEvent) -> void:
@@ -825,12 +851,18 @@ func _process(delta: float) -> void:
 	else:
 		_update_fsd_path_ribbon([], 0.0)
 
-	# 3. Poll Autopilot FSD v2 inference server (~15 Hz non-blocking!)
-	if autopilot_enabled and not _ap_busy:
-		_ap_timer += delta
-		if _ap_timer >= 0.065:
-			_ap_timer = 0.0
-			_send_autopilot_request()
+	# 3. Run Autopilot FSD v2 (Native Zero-Copy Rust GDExtension @ 20 Hz, or HTTP bridge fallback @ 15 Hz)
+	if autopilot_enabled:
+		if use_rust_native_fsd and _rust_fsd != null:
+			_ap_timer += delta
+			if _ap_timer >= 0.050:
+				_ap_timer = 0.0
+				_step_rust_native_fsd()
+		elif not _ap_busy:
+			_ap_timer += delta
+			if _ap_timer >= 0.065:
+				_ap_timer = 0.0
+				_send_autopilot_request()
 
 	# 4. Record synchronized frames (5 Hz manual, or ~8 Hz during automated DAgger collection!)
 	if recording_enabled:
@@ -928,6 +960,85 @@ func _capture_cameras_b64() -> Dictionary:
 			cache[src_name] = Marshalls.raw_to_base64(img.save_jpg_to_buffer(0.84))
 		out[key] = cache[src_name]
 	return out
+
+
+func _step_rust_native_fsd() -> void:
+	## Zero-copy in-process Rust ONNX Runtime + Pure Pursuit FSD step (no HTTP, JPEG, Base64, or Python!)
+	if Engine.get_process_frames() < 5 or _rust_fsd == null:
+		return
+	if _ap_reset_hidden:
+		_rust_fsd.call("reset_hidden")
+		_ap_reset_hidden = false
+
+	var bufs: Array[PackedByteArray] = []
+	var img_w: int = FSD_CAPTURE_SIZE.x
+	var img_h: int = FSD_CAPTURE_SIZE.y
+	var channels: int = 3
+	for cname in FSD_CAMERAS:
+		var vp: SubViewport = cam_viewports[cname]
+		var img: Image = vp.get_texture().get_image()
+		if img == null or img.is_empty():
+			return
+		var fmt: Image.Format = img.get_format()
+		if fmt == Image.FORMAT_RGBA8:
+			channels = 4
+		elif fmt == Image.FORMAT_RGB8:
+			channels = 3
+		else:
+			img.convert(Image.FORMAT_RGB8)
+			channels = 3
+		img_w = img.get_width()
+		img_h = img.get_height()
+		bufs.append(img.get_data())
+
+	var nav_cmd: int = expert.next_nav_cmd if expert != null else 0
+	var red_light: bool = expert.last_red_light if expert != null else false
+	var res: Variant = _rust_fsd.call(
+		"step_from_raw_rgb",
+		bufs[0], bufs[1], bufs[2], bufs[3],
+		img_w, img_h, channels,
+		speed_kmh, nav_cmd, current_steer_norm, yaw_rate_deg, red_light
+	)
+	if typeof(res) != TYPE_DICTIONARY or not bool(res.get("ok", false)):
+		autopilot_status = "RUST FSD ERR"
+		return
+
+	var st: float = float(res.get("steer", 0.0))
+	var th: float = float(res.get("throttle", 0.0))
+	var br: float = float(res.get("brake", 0.0))
+	var haz: float = float(res.get("hazard_prob", 0.0))
+	var tgt_kmh: float = float(res.get("target_speed_kmh", 0.0))
+	var lat_ms: float = float(res.get("latency_ms", 0.0))
+	var mname: String = str(res.get("model", "tesla_fsd_v2_fp16.onnx"))
+
+	_ap_steer_cmd = st
+	_ap_throttle_cmd = th
+	_ap_brake_cmd = br
+	_ap_hazard_prob = haz
+	last_latency_ms = lat_ms
+	if _cli_eval_duration_s > 0.0 and lat_ms > 0.0:
+		_cli_eval_latencies.append(lat_ms)
+	autopilot_status = "FSD-RUST (%s)" % mname
+
+	_ap_predicted_wps.clear()
+	var wps_raw: Variant = res.get("waypoints", [])
+	if typeof(wps_raw) == TYPE_ARRAY:
+		for pt in wps_raw:
+			if pt is Vector2:
+				_ap_predicted_wps.append(pt)
+
+	last_decision = {
+		"model": mname,
+		"backend": str(res.get("backend", "rust-ort-cpu")),
+		"latency_ms": snappedf(lat_ms, 0.01),
+		"target_speed_kmh": tgt_kmh,
+		"controls": {"steer": st, "throttle": th, "brake": br},
+		"answers": {
+			"steering": {"choice": _discretize_steering(st)},
+			"pedal": {"choice": _discretize_pedal(th, br)},
+			"hazard": {"noul": haz},
+		},
+	}
 
 
 func _send_autopilot_request() -> void:
@@ -1192,8 +1303,9 @@ func _step_closed_loop_eval(delta: float) -> void:
 			"mean_lane_error_m": snappedf(mean_lane_err, 0.01),
 			"min_obstacle_clearance_m": snappedf(_cli_eval_min_obs_m, 0.01),
 			"collisions": _cli_eval_collisions,
-			"mean_bridge_latency_ms": snappedf(mean_lat_ms, 0.1),
+			"mean_bridge_latency_ms": snappedf(mean_lat_ms, 0.01),
 			"inference_calls": _cli_eval_latencies.size(),
+			"runtime": "rust-gdextension" if use_rust_native_fsd else "python-http",
 			"model": str(last_decision.get("model", "unknown")),
 		}
 		var proj_dir: String = ProjectSettings.globalize_path("res://")

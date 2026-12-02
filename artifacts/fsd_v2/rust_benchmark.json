@@ -1,0 +1,16 @@
+{
+  "model": "tesla_fsd_v2_fp16.onnx",
+  "provider": "rust-ort-cpu (auto)",
+  "runs": 200,
+  "preprocess_median_ms": 0.15,
+  "inference_median_ms": 4.34,
+  "total_median_ms": 4.52,
+  "total_p95_ms": 5.66,
+  "total_p99_ms": 6.05,
+  "fps": 221.2,
+  "sample_steer": -0.271,
+  "sample_throttle": 0.0,
+  "sample_brake": 0.95,
+  "sample_target_speed_kmh": 38.8,
+  "sample_hazard_prob": 0.004
+}

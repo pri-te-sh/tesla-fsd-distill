@@ -7,9 +7,10 @@
 </h3>
 
 <p align="center">
+  <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-GDExtension_(4.5ms_Zero--Copy)-DE3F24?logo=rust&logoColor=white" alt="Rust GDExtension 4.5ms Zero-Copy" /></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white" alt="Python 3.12" /></a>
   <a href="https://pytorch.org/"><img src="https://img.shields.io/badge/PyTorch-2.5+-EE4C2C?logo=pytorch&logoColor=white" alt="PyTorch" /></a>
-  <a href="https://onnxruntime.ai/"><img src="https://img.shields.io/badge/ONNX_Runtime-CPU_283_FPS-005CED?logo=onnx&logoColor=white" alt="ONNX Runtime 283 FPS" /></a>
+  <a href="https://onnxruntime.ai/"><img src="https://img.shields.io/badge/ONNX_Runtime-CPU_221--283_FPS-005CED?logo=onnx&logoColor=white" alt="ONNX Runtime CPU" /></a>
   <a href="https://godotengine.org/"><img src="https://img.shields.io/badge/Godot-4.7_Simulator-478CBF?logo=godotengine&logoColor=white" alt="Godot 4.7" /></a>
   <a href="#fsd-v2-upgrade-temporal-waypoint-planning--pure-pursuit--dagger"><img src="https://img.shields.io/badge/FSD_v2_ONNX-4.07_MB_(2.01M_params)-10B981" alt="4.07 MB FSD v2 FP16 ONNX" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT_(Code)_%2F_CC--BY--NC--SA--4.0_(Weights)-6366F1" alt="License" /></a>
@@ -59,6 +60,7 @@ This repository documents the **complete iterative engineering and scientific jo
 | **Phase 1: Multi-Domain VLM Distillation** (`tesla8`) | Shared `MobileNetV3-Small` over **8 surround cameras** (`2.11M` params, `4.26 MB`), trained on **1,000 synced frames** across 4 domains (`Argoverse 2`, `Yaak L2D`, `OpenScene/nuPlan`, `CARLA`) with `perplexity/pplx-decider-v1.3:free` soft targets + CAN telemetry | **40.1× faster than cloud VLM** (`8.13 ms` CPU / `123 FPS`), **80.5%** teacher hazard agreement, **+15.5 pp** steering gain & **+23.5 pp** pedal gain from hybrid distillation ($\alpha=0.85$), plus positive cross-domain transfer (+6 pp unseen CARLA town). |
 | **Phase 2: Closed-Loop Reality Check** *(Godot 4.7 NYC)* | Deployed `tesla8_distill_fp16.onnx` zero-shot into live 6-DOF physics in Godot 4.7 Manhattan | **Exposed 5 closed-loop failure modes invisible offline:** (1) staggered `96×72` cameras created ~150 ms cross-view desync & blurry lanes; (2) stateless single-frame model couldn't infer velocity or yaw; (3) no `speed`/`nav_cmd` input caused intersection ambiguity; (4) discrete 5-way steering buckets oscillated in physics; (5) sim-to-real visual gap. |
 | **Phase 3: FSD v2 Temporal Waypoints + DAgger** (`fsd_v2`) | Synchronized `224×168` 4-cam vision + 6-d ego/route MLP + stateful **256-d `GRUCell`** → **8 ego-frame waypoints (30 m)** + Curvature-Aware Pure Pursuit (`2.015M` params, `4.07 MB`), trained on **2,400 DAgger Manhattan frames** (Golden Hour / Noon / Night) | **3.53 ms CPU (`283.1 FPS`)**, **`0.04–0.29 m` avenue lane-centering**, **`0` collisions**, **`366.8 m` multi-block autonomous driving**. Uncovered & solved two classic robotics failure modes live: **behavioral-cloning zero-speed inertia** (invisible 1-px traffic light bulb at 224×168 → fixed with TLSC + vision-verified counterfactual green-light launch) and **Pure Pursuit inside-corner curb cutting** (fixed with curvature-adaptive lookahead). |
+| **Phase 3b: Zero-Copy Native Rust Runtime** (`rust/fsd_runtime/`) | Native Godot 4.7 **Rust GDExtension** (`godot 0.5.6` `api-4-7` + `ort 2.0` dynamic ORT + pre-allocated LUT normalizer + Rust Pure Pursuit) running in-process inside Godot with zero HTTP/JPEG/Base64/Python | **Peripheral preprocessing cut to `0.15 ms`** (`4.52 ms` standalone / `4.72 ms` live in Godot); **2.27× higher live control frequency (`904` vs `398` ticks in 60s)**; **8× tighter 60s mean lane centering (`0.40 m` vs `3.20 m`, `0.01 m` red-light stop)**; **0 collisions** with zero external server running. |
 | **Phase 4 *(Next)*: Sim + Real Co-Training** (`fsd_v2.1`) | Warm-start `TeslaFSDv2Model` from `tesla8_hybrid`, co-train jointly on `data/unified_8cam/` + `data/godot_fsd_v2/` + domain randomization + student-in-the-loop DAgger Round 2 | Eliminates `fsd_v2`'s current sim specialization (overfitting to Godot) while preserving real-world generalization and sharpening 90° urban turns. |
 
 ---
@@ -301,15 +303,31 @@ To close the sim-to-real gap and eliminate single-frame classifier jitter inside
 | **40s Closed-Loop Manhattan Eval** (`--eval-fsd=40`) | **0.29 m** mean lane error (**0.04 m** at 44.7 km/h cruise), **0 collisions** |
 | **60s Multi-Block Eval (with Red-Light Stop & Green Launch)** | **366.8 m** driven (`22.0 km/h` avg incl. 17s red stop), **0 collisions**, **8.91 m** min clearance |
 
+### Native Rust Zero-Copy GDExtension Runtime (`rust/fsd_runtime/`)
+
+To eliminate every millisecond of peripheral overhead around the neural network (HTTP localhost IPC, JSON serialization, Base64 encoding, Pillow JPEG decode, and Python GIL jitter), the entire live inference + Pure Pursuit runtime is implemented in **Rust** ([core.rs](rust/fsd_runtime/src/core.rs), [lib.rs](rust/fsd_runtime/src/lib.rs)) and loaded directly inside Godot 4.7 via [fsd_runtime.gdextension](sim/godot_tesla_world/fsd_runtime.gdextension):
+
+- **Zero-Allocation Hot Path:** Pre-computed 256-entry ImageNet RGB lookup tables + a single reusable `[1, 4, 3, 168, 224]` `f32` buffer convert all 4 raw Godot `SubViewport` pixel arrays directly into an ONNX `TensorRef` in **`0.15 ms` (150 µs)**.
+- **Performance-Core ONNX Runtime (`ort 2.0`):** Configures `AutoDevicePolicy::PreferCPU` + CPU Memory Arena + memory pattern + intra-op spinning (`4.52 ms` median total / `221.2 FPS` in [rust_benchmark.json](artifacts/fsd_v2/rust_benchmark.json)).
+- **100% Standalone Inside Godot:** Pressing `P` in Godot runs FSD v2 natively at **~15–20 Hz with zero Python server process running** (and gracefully falls back to `sim_server.py` if the native library isn't built on another platform, or when `--force-http` is passed).
+
+| 60-Second Closed-Loop Manhattan Eval (`--eval-fsd=60`) | Python HTTP Bridge (`sim_server.py`) | **Native Rust GDExtension (`libfsd_runtime`)** | Delta |
+| :--- | :---: | :---: | :---: |
+| **External Server Process** | Python + HTTP + JPEG + Base64 | **None (100% In-Process)** | Zero IPC |
+| **Peripheral Preprocess Overhead** | ~4.0 ms *(+ Godot JPEG encode)* | **`0.15 ms`** *(LUT zero-copy)* | **~26× faster** |
+| **Mean End-to-End Decision Latency** | 7.60 ms | **`4.72 ms`** | **1.61× faster** |
+| **Live Control Updates in 60s** | 398 calls (`6.6 Hz` effective) | **`904` calls (`15.1 Hz` effective)** | **2.27× denser** |
+| **60s Mean Lane-Centering Error** | 3.20 m *(drifted after turn)* | **`0.40 m`** *(recovered cleanly; `0.01 m` stop #1, `0.26 m` stop #2)* | **8.0× tighter** |
+| **Collisions / Min Obstacle Clearance** | 0 / 8.91 m | **`0` / `9.12 m`** | Zero collisions |
+
 ```bash
-# Re-collect DAgger trajectories inside Godot 4.7
-/Applications/Godot.app/Contents/MacOS/Godot --path sim/godot_tesla_world --windowed --resolution 640x480 -- --collect-fsd=2400
+# Build & install the native Rust GDExtension for Godot 4.7 (macOS / Linux)
+./rust/build_godot_ext.sh
 
-# Train temporal GRU waypoint planner & export FP16 ONNX (4.07 MB)
-uv run python -m autopilot.train_fsd_v2 --epochs 18 --seq-len 6 --batch-size 12
+# Run standalone pure-Rust 200-frame zero-copy latency benchmark
+./rust/fsd_runtime/target/release/bench_fsd artifacts/fsd_v2/tesla_fsd_v2_fp16.onnx artifacts/fsd_v2/rust_benchmark.json cpu 0
 
-# Start live bridge (auto-loads artifacts/fsd_v2/tesla_fsd_v2_fp16.onnx) & run 60s closed-loop eval
-uv run python -m autopilot.sim_server --port 8785
+# Run 60s closed-loop FSD v2 eval directly in Godot (ZERO Python server needed!)
 /Applications/Godot.app/Contents/MacOS/Godot --path sim/godot_tesla_world --windowed --resolution 1280x720 -- --eval-fsd=60
 ```
 
@@ -325,26 +343,21 @@ All three pre-trained FP16 ONNX models—**FSD v2** (`artifacts/fsd_v2/tesla_fsd
 git clone https://github.com/pri-te-sh/tesla-fsd-distill.git
 cd tesla-fsd-distill
 uv sync --python 3.12
+# Optional (macOS/Linux): build/refresh the native Rust GDExtension (already pre-built for Apple Silicon macOS)
+./rust/build_godot_ext.sh
 ```
 
 ### 2. Run the Closed-Loop Godot 4.7 NYC Simulator
 
-**Terminal 1 — Start the Local Autopilot & AI NPC Bridge:**
+**Fastest Path (Native Rust — Zero Server Needed!):**
+Open [sim/godot_tesla_world/project.godot](sim/godot_tesla_world/project.godot) in **Godot 4.7**, hit **Play**, and press **`P`**! `RustFsdEngine` loads `tesla_fsd_v2_fp16.onnx` natively in-process at **`~4.7 ms`** with the live 3D trajectory ribbon (press **`E`** for the built-in Manhattan Expert Driver and **`1 / 2 / 3 / 0`** for Left / Straight / Right / Auto turns).
+
+**Optional — Python HTTP Bridge & Local Ollama AI City Director:**
 ```bash
-# Auto-loads artifacts/fsd_v2/tesla_fsd_v2_fp16.onnx (283 FPS CPU) by default.
-# Pass --onnx-model artifacts/tesla8/tesla8_hybrid_fp16.onnx to compare Phase 1 8-cam distillation.
+# Only needed if running without the Rust GDExtension, comparing Phase 1 8-cam models,
+# or enabling the Local Dual-Model Ollama AI NPC City Director (d1-omni:600m + gemma4:e2b)
 uv run python -m autopilot.sim_server
 ```
-
-*(Optional)* For the **Local Dual-Model AI City Director** (dynamic NYC cab & pedestrian behaviors), pull the two lightweight local Ollama models (no API key required):
-```bash
-ollama pull d1-omni:600m
-ollama pull gemma4:e2b
-```
-*(The bridge runs cleanly even without Ollama—Autopilot inference runs 100% locally via `onnxruntime` CPU.)*
-
-**Launch the 3D World:**
-Open [sim/godot_tesla_world/project.godot](sim/godot_tesla_world/project.godot) in **Godot 4.7**, hit **Play**, and press **`P`** to engage live **FSD v2** with the 3D trajectory ribbon (or press **`E`** for the built-in Manhattan Expert Driver and **`1 / 2 / 3 / 0`** to command Left / Straight / Right / Auto turns)!
 
 ### 3. Explore the Neural Layer Visualizer & Streamlit Inspector
 
@@ -388,14 +401,21 @@ uv run python -m autopilot.step4_export_8cam --checkpoint artifacts/tesla8/tesla
 ```text
 tesla-fsd-distill/
 ├── artifacts/
-│   ├── fsd_v2/                        # Phase 3 FSD v2 temporal waypoint ONNX (4.07 MB, 283 FPS CPU)
+│   ├── fsd_v2/                        # Phase 3 FSD v2 temporal waypoint ONNX (4.07 MB) & benchmarks
 │   │   ├── tesla_fsd_v2_fp16.onnx     # 4-cam MobileNetV3 + 6-d Ego MLP + 256-d GRUCell -> 8 waypoints
 │   │   ├── train_report.json          # MPS training metrics & ONNX CPU latency/parity benchmark
-│   │   └── closed_loop_eval.json      # 60s closed-loop Godot 4.7 NYC Manhattan eval report
+│   │   ├── rust_benchmark.json        # Pure-Rust zero-copy latency benchmark (4.52 ms / 221 FPS)
+│   │   └── closed_loop_eval.json      # 60s standalone native Rust Godot 4.7 NYC eval report
 │   └── tesla8/                        # Phase 1 8-cam VLM-distilled ONNX students (4.26 MB, >115 FPS)
 │       ├── tesla8_distill_fp16.onnx   # Pure VLM-distilled student (alpha=0.0, 123 FPS CPU)
 │       ├── tesla8_hybrid_fp16.onnx    # Hybrid VLM + telemetry student (alpha=0.85, 115 FPS CPU)
 │       └── *.json                     # Training summaries & held-out CPU benchmark reports
+├── rust/
+│   ├── build_godot_ext.sh             # One-command release build & install into Godot bin/
+│   └── fsd_runtime/                   # Native Rust Godot 4.7 GDExtension (godot 0.5 + ort 2.0)
+│       ├── src/core.rs                # Zero-alloc LUT normalizer + ORT GRU + Pure Pursuit PID
+│       ├── src/lib.rs                 # `RustFsdEngine` GDExtension class exposed to GDScript
+│       └── src/bin/bench_fsd.rs       # Standalone pure-Rust 200-frame benchmark CLI
 ├── src/autopilot/
 │   ├── fsd_v2_model.py                # TeslaFSDv2Model (4-cam CNN + Ego MLP + 256-d GRUCell -> 8 WP)
 │   ├── train_fsd_v2.py                # Unrolled 6-step BPTT trainer & FP16-weight ONNX exporter

@@ -1,0 +1,25 @@
+[package]
+name = "fsd_runtime"
+version = "0.2.0"
+edition = "2024"
+description = "Zero-copy native Rust ONNX Runtime + Pure Pursuit FSD v2 GDExtension for Godot 4.7"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "bench_fsd"
+path = "src/bin/bench_fsd.rs"
+
+[dependencies]
+godot = { version = "0.5.6", features = ["api-4-7"] }
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "load-dynamic", "api-31"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

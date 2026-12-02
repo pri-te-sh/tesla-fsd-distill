@@ -10,6 +10,11 @@ data/
 *.onnx.data
 *.pt
 
+# Ignore Rust build artifacts & large shared ONNX Runtime dylibs (copied from .venv or Homebrew)
+rust/**/target/
+sim/godot_tesla_world/bin/**/libonnxruntime*
+sim/godot_tesla_world/bin/**/onnxruntime.dll
+
 # Ignore training artifacts except the released FP16 ONNX students & benchmark JSONs
 artifacts/*
 !artifacts/tesla8/

@@ -1,0 +1,154 @@
+//! Native Godot 4.7 GDExtension exposing `RustFsdEngine` for zero-copy in-process FSD v2.
+
+pub mod core;
+
+use godot::prelude::*;
+
+use crate::core::FsdCore;
+
+struct FsdRuntimeExtension;
+
+#[gdextension]
+unsafe impl ExtensionLibrary for FsdRuntimeExtension {}
+
+#[derive(GodotClass)]
+#[class(base = RefCounted, init)]
+pub struct RustFsdEngine {
+    base: Base<RefCounted>,
+    core: Option<FsdCore>,
+    last_error: String,
+}
+
+#[godot_api]
+impl RustFsdEngine {
+    /// Load an FSD v2 ONNX model (`tesla_fsd_v2_fp16.onnx`) into the native Rust ORT engine.
+    #[func]
+    fn load_model(&mut self, model_path: GString, intra_threads: i32, backend_mode: GString) -> bool {
+        let path_str = model_path.to_string();
+        let threads = if intra_threads < 0 { 0 } else { intra_threads as usize };
+        let mode_str = backend_mode.to_string();
+        match FsdCore::load(&path_str, threads, &mode_str) {
+            Ok(engine) => {
+                godot_print!(
+                    "[RustFsdEngine] Loaded {} via {} (zero-copy native GDExtension)",
+                    engine.model_name(),
+                    engine.provider_name()
+                );
+                self.core = Some(engine);
+                self.last_error.clear();
+                true
+            }
+            Err(err) => {
+                godot_error!("[RustFsdEngine] Failed to load model: {}", err);
+                self.last_error = err;
+                self.core = None;
+                false
+            }
+        }
+    }
+
+    #[func]
+    fn is_loaded(&self) -> bool {
+        self.core.is_some()
+    }
+
+    #[func]
+    fn get_model_name(&self) -> GString {
+        match &self.core {
+            Some(c) => GString::from(c.model_name()),
+            None => GString::from("unloaded"),
+        }
+    }
+
+    #[func]
+    fn get_provider_name(&self) -> GString {
+        match &self.core {
+            Some(c) => GString::from(c.provider_name()),
+            None => GString::from("none"),
+        }
+    }
+
+    #[func]
+    fn get_last_error(&self) -> GString {
+        GString::from(self.last_error.as_str())
+    }
+
+    #[func]
+    fn reset_hidden(&mut self) {
+        if let Some(c) = self.core.as_mut() {
+            c.reset_hidden();
+        }
+    }
+
+    /// Zero-copy FSD v2 step directly from 4 Godot SubViewport raw RGB8/RGBA8 byte arrays.
+    /// Zero HTTP, zero JSON, zero JPEG encode/decode, zero Base64!
+    #[func]
+    #[allow(clippy::too_many_arguments)]
+    fn step_from_raw_rgb(
+        &mut self,
+        front_wide: PackedByteArray,
+        front_main: PackedByteArray,
+        left_pillar: PackedByteArray,
+        right_pillar: PackedByteArray,
+        width: i32,
+        height: i32,
+        channels: i32,
+        speed_kmh: f32,
+        nav_cmd: i32,
+        prev_steer: f32,
+        yaw_rate_dps: f32,
+        red_light: bool,
+    ) -> VarDictionary {
+        let mut dict = VarDictionary::new();
+        let Some(core) = self.core.as_mut() else {
+            dict.set("ok", false);
+            dict.set("error", "model not loaded");
+            return dict;
+        };
+
+        let res = core.step_raw(
+            [
+                front_wide.as_slice(),
+                front_main.as_slice(),
+                left_pillar.as_slice(),
+                right_pillar.as_slice(),
+            ],
+            width.max(1) as usize,
+            height.max(1) as usize,
+            channels.max(1) as usize,
+            speed_kmh,
+            nav_cmd,
+            prev_steer,
+            yaw_rate_dps,
+            red_light,
+        );
+
+        match res {
+            Ok(out) => {
+                dict.set("ok", true);
+                dict.set("model", &GString::from(core.model_name()));
+                dict.set("backend", &GString::from(core.provider_name()));
+                dict.set("steer", out.steer);
+                dict.set("throttle", out.throttle);
+                dict.set("brake", out.brake);
+                dict.set("target_speed_kmh", out.target_speed_kmh);
+                dict.set("hazard_prob", out.hazard_prob);
+                dict.set("preprocess_ms", out.preprocess_ms);
+                dict.set("inference_ms", out.inference_ms);
+                dict.set("latency_ms", out.total_ms);
+
+                let mut wps = Array::<Vector2>::new();
+                for wp in &out.waypoints {
+                    wps.push(Vector2::new(wp[0], wp[1]));
+                }
+                dict.set("waypoints", &wps);
+            }
+            Err(err) => {
+                self.last_error = err.clone();
+                dict.set("ok", false);
+                dict.set("error", &GString::from(err.as_str()));
+            }
+        }
+        dict
+    }
+}
