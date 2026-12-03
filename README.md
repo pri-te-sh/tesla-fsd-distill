@@ -40,13 +40,13 @@
 
 ---
 
-<h2 align="center">Inside the Neural Network: Real-Time Layer Activation Flow</h2>
+<h2 align="center">Inside the Neural Network: FSD v3.0 Real-Time Layer Activation Flow</h2>
 
 <p align="center">
-  <img src="docs/assets/neural_flow_fsd_v2.gif" alt="Real forward-pass neural activations traveling from 4 synchronized cameras and 6-d ego state through MobileNetV3-Small CNN feature maps and 256-d GRUCell hidden state to 8-waypoint BEV Pure Pursuit outputs" width="100%" />
+  <img src="docs/assets/neural_flow_fsd_v3.gif" alt="Real forward-pass FSD v3.0 activations traveling from 8 synchronized HW4 cameras and 14-d coarse map state through CoordConv, Stride-8 High-Res Front Skip, 4-head 360-degree Cross-Camera Self-Attention, and 384-d GRUCell to direct end-to-end controls and vision-only traffic-light outputs" width="100%" />
 </p>
 <p align="center">
-  <em><strong>100% real PyTorch/ONNX forward-pass activations</strong> extracted across 44 consecutive NYC Manhattan frames (<a href="src/autopilot/visualize_neural_flow.py">visualize_neural_flow.py</a>): watch pixels enter 4 synced cameras + 6-d ego state, light up yellow centerlines &amp; curbs in Stage 0 (Stem Conv), highlight crosswalks &amp; vehicles in Stage 4, update the 16&times;16 <code>GRUCell</code> temporal memory grid, and decode into the Bird's-Eye-View 8-waypoint curve &amp; Pure Pursuit steering wheel. Open <a href="docs/neural_visualizer.html">docs/neural_visualizer.html</a> in any browser to scrub frames, jump to Cruise / Turn / Hazard scenarios, and click any layer to inspect tensor math interactively.</em>
+  <em><strong>100% real PyTorch forward-pass activations from FSD v3.0</strong> (<a href="src/autopilot/visualize_neural_flow_v3.py">visualize_neural_flow_v3.py</a>) across 48 Midtown Manhattan frames covering <strong>Two-Way Double-Yellow Cruise</strong>, <strong>90° Turns</strong>, <strong>Vision-Only Red-Light Stops</strong>, and <strong>Grab3D Pedestrian Yields</strong> across Golden Hour, Noon &amp; Night: watch all 8 HW4 cameras + 14-d coarse map inputs light up Stage 0 edges, the <strong>Stride-8 High-Res Front Skip (21&times;28)</strong>, <strong>CoordConv + 2&times;4 Spatial Strips</strong>, the live <strong>4-Head 360° Cross-Camera Self-Attention [8&times;8]</strong> matrix, and the <strong>16&times;24 384-d GRUCell</strong> grid, decoding directly into <strong>Steer/Throttle/Brake</strong>, <strong>Vision Traffic Light (G/Y/R)</strong>, <strong>Physical Hazard</strong>, and the <strong>8-Waypoint BEV Ribbon</strong> with <strong>zero rule-based overrides</strong>. Open <a href="docs/neural_visualizer.html">docs/neural_visualizer.html</a> in any browser to scrub frames, jump between scenarios, and inspect every layer interactively.</em>
 </p>
 
 ---
@@ -121,31 +121,29 @@ This repository explores two coupled research questions:
 
 ## System Architecture
 
-The project spans two tightly coupled halves: an **offline multi-domain distillation pipeline** that compresses a cloud/local Decision VLM into an 8-camera ONNX student, and an **online closed-loop 3D Godot simulator** where that distilled model drives a physics-accurate vehicle through an AI-directed New York City.
+The project spans a **co-trained multi-domain offline pipeline** (Midtown GIS + Pure Neural Student DAgger + 1,905 real multi-city frames) and an **in-process zero-copy Rust GDExtension inside Godot 4.7** where FSD v3.0 drives a 6-DOF Tesla Model Y Juniper end-to-end with zero rule-based driving overrides or oracle signal flags.
 
 ```mermaid
 flowchart LR
-    subgraph OFFLINE["1. Offline Multi-Domain Distillation Pipeline"]
+    subgraph OFFLINE["1. Offline Co-Training & Student DAgger Pipeline"]
         direction TB
-        DS["4 Multi-Camera Datasets<br/>Argoverse 2 · Yaak L2D<br/>OpenScene/nuPlan · CARLA<br/>(1,000 synced frames)"]
-        RING["Canonical 8-Cam Ring<br/>front_center/left/right · side_left/right<br/>rear_left/right/center"]
-        TEACHER["Decision VLM Teacher<br/>OpenRouter pplx-decider-v1.3<br/>(Ollama d1-omni:600m fallback)<br/>Front + 2x4 Mosaic -> Soft Probs"]
-        TRAIN["Hybrid KD + Telemetry Training<br/>Tesla8CamAutopilotModel (2.11M)<br/>KL Div + Soft BCE + Smooth-L1"]
-        ONNX["FP16-Weight ONNX Export<br/>4.26 MB · Opset 17<br/>8.1-8.7 ms CPU (8 cams)"]
-        DS --> RING --> TEACHER --> TRAIN --> ONNX
-        RING -->|"Real CAN / Autopilot GT"| TRAIN
+        DS["Multi-Domain Data<br/>3,600 Clean Midtown + 2,400 Student DAgger<br/>+ 1,905 Real Multi-City 8-Cam Frames"]
+        BACK["Spatial Vision Cortex<br/>MobileNetV3-Small (8 Cams)<br/>CoordConv + 2x4 Strips + Stride-8 Front Skip"]
+        ATTN["360° Reasoning & Memory<br/>4-Head Cross-Cam Self-Attention [8x8]<br/>+ 14-d Noisy Map/IMU -> 384-d GRUCell"]
+        HEADS["5 Pure End-to-End Neural Heads<br/>Direct Controls [steer, thr, brk] · Vision TL [G/Y/R]<br/>Physical Hazard · Target Speed · 8-WP BEV"]
+        ONNX["FP16-Weight ONNX Export<br/>tesla_fsd_v3_8cam_fp16.onnx<br/>6.95 MB · 3.62M params · 5.95 ms CPU"]
+        DS --> BACK --> ATTN --> HEADS --> ONNX
     end
 
-    subgraph ONLINE["2. Online Closed-Loop Godot 4.7 NYC Simulation"]
+    subgraph ONLINE["2. Online Zero-Copy Rust GDExtension in Godot 4.7 NYC"]
         direction TB
-        GODOT["Godot 4.7 NYC World<br/>Tesla Model Y Juniper (1,980 kg)<br/>9-Cam Suite + 6-DOF IMU"]
-        BRIDGE["Python HTTP Bridge<br/>sim_server.py (:8785)<br/>/decide & /npc_director"]
-        NPC["Local Dual-Model AI City Director<br/>S1: d1-omni:600m (fast reflexes)<br/>S2: gemma4:e2b (async JSON planner)"]
-        GODOT -->|"POST /decide<br/>8 exterior cams + speed + IMU"| BRIDGE
-        ONNX -.->|"onnxruntime CPU"| BRIDGE
-        BRIDGE -->|"Steer · Throttle · Brake<br/>Hazard · Risk"| GODOT
-        GODOT -->|"POST /npc_director<br/>District · Traffic · Jerk"| BRIDGE
-        BRIDGE <-->|"Ollama localhost:11434"| NPC
+        GODOT["Godot 4.7 Midtown Manhattan GIS<br/>2,832 Bldgs · 525 Streets · 24 Grab3D Peds<br/>2,195 NYC Props · Real Signal Pole Colliders"]
+        RUST["Zero-Copy Rust Runtime (libfsd_runtime)<br/>step_v3_end_to_end · LUT Normalizer<br/>ONNX Runtime C API (168 FPS CPU)"]
+        CTRL["Direct Vehicle Actuation (ZERO Rules)<br/>Neural Steer · Throttle · Brake<br/>+ Live HUD Vision TL & 3D BEV Ribbon"]
+        GODOT -->|"8 Raw RGB SubViewports<br/>+ 14-d Coarse Map/IMU (ZERO Oracles)"| RUST
+        ONNX -.->|"In-Process ORT"| RUST
+        RUST -->|"Direct Neural Controls<br/>+ Vision TL + Hazard + 8-WP"| CTRL
+        CTRL --> GODOT
     end
 ```
 
