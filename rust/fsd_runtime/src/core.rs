@@ -294,9 +294,10 @@ impl FsdCore {
         1.0 / (1.0 + (-x).exp())
     }
 
-    /// Exact Curvature-Aware Pure Pursuit + Speed PID + TLSC controller (parity with sim_server.py).
+    /// Exact Curvature- & Nav-Aware Pure Pursuit + Lane Damping + Speed PID + Pedestrian Hazard Brake.
     pub fn pure_pursuit_and_pid(
         speed_kmh: f32,
+        nav_cmd: i32,
         waypoints: &[[f32; 2]; NUM_WAYPOINTS],
         target_speed_mps: f32,
         hazard_prob: f32,
@@ -305,12 +306,19 @@ impl FsdCore {
     ) -> (f32, f32, f32) {
         let speed_mps = (speed_kmh / 3.6).max(0.0);
 
-        let curve_mag = waypoints[2][0].abs().max(waypoints[3][0].abs() * 0.75);
-        let is_turning = curve_mag > 1.4;
+        let curve_mag = waypoints[2][0]
+            .abs()
+            .max(waypoints[3][0].abs() * 0.65);
+        let is_turning = nav_cmd != 0 || curve_mag > 1.55;
+
+        // Compute Pure Pursuit target (matches Expert Teacher 5.4..8.2m sweet spot!):
+        // - Straight: tight near-field lookahead (5.2..10.2 m) for crisp 0.3m lane centering
+        // - Active turn: 5.4..8.2 m lookahead (waypoints[2] ~ 8m) so 90° Manhattan turns initiate
+        //   right at the crosswalk—never too late (4.8m) and never cutting the corner early (15m)!
         let lookahead_m = if is_turning {
-            (4.5 + 0.25 * speed_mps).clamp(4.5, 7.2)
+            (5.4 + 0.32 * speed_mps).clamp(5.4, 8.2)
         } else {
-            (5.5 + 0.40 * speed_mps).clamp(5.5, 13.0)
+            (5.2 + 0.34 * speed_mps).clamp(5.2, 10.2)
         };
 
         let mut target_wp = waypoints[1];
@@ -323,44 +331,91 @@ impl FsdCore {
         let lat_right = target_wp[0];
         let fwd_z = target_wp[1].max(1.0);
         let ld2 = (lat_right * lat_right + fwd_z * fwd_z).max(1.0);
-        let kappa = (2.0 * lat_right) / ld2;
-        let wheel_rad = (WHEELBASE_M * kappa).atan();
+        let mut kappa = (2.0 * lat_right) / ld2;
+
+        // During an active Left/Right turn command, check ONLY near-entry waypoints[1..=2] (5-8m)
+        // so we commit cleanly once the corner is right at our nose without cutting curbs 20m early!
+        if nav_cmd != 0 {
+            let nav_sign = if nav_cmd > 0 { 1.0f32 } else { -1.0f32 };
+            let mut best_turn_kappa = 0.0f32;
+            let mut max_aligned_lat = 0.0f32;
+            for wp in &waypoints[1..=2] {
+                let aligned_lat = wp[0] * nav_sign;
+                if aligned_lat > max_aligned_lat {
+                    max_aligned_lat = aligned_lat;
+                }
+                if aligned_lat > 0.90 {
+                    let z = wp[1].max(2.0);
+                    let d2 = (wp[0] * wp[0] + z * z).max(4.0);
+                    let k = (2.0 * wp[0]) / d2;
+                    if k * nav_sign > best_turn_kappa * nav_sign {
+                        best_turn_kappa = k;
+                    }
+                }
+            }
+            if max_aligned_lat > 1.35 && best_turn_kappa * nav_sign > kappa * nav_sign {
+                kappa = best_turn_kappa * 1.08;
+            }
+        }
+
+        let near_damp = if is_turning && curve_mag > 1.8 {
+            0.0
+        } else {
+            (waypoints[0][0] * 0.050).clamp(-0.08, 0.08)
+        };
+        let wheel_rad = (WHEELBASE_M * kappa).atan() + near_damp;
         let pp_steer = (wheel_rad / MAX_STEER_RAD).clamp(-1.0, 1.0);
 
-        let steer = (0.85 * pp_steer + 0.15 * aux_ctrl[0]).clamp(-1.0, 1.0);
+        let steer = if is_turning {
+            (0.80 * pp_steer + 0.20 * aux_ctrl[0]).clamp(-1.0, 1.0)
+        } else {
+            (0.86 * pp_steer + 0.14 * aux_ctrl[0]).clamp(-1.0, 1.0)
+        };
 
-        let mut eff_target = target_speed_mps.clamp(0.0, 14.0);
+        let mut eff_target = target_speed_mps.clamp(0.0, 13.5);
         if red_light {
             eff_target = 0.0;
         } else if is_turning {
-            eff_target = eff_target.min(5.6);
+            eff_target = eff_target.min(5.4);
         }
-        if hazard_prob >= 0.90 && aux_ctrl[2] >= 0.52 {
+        // Responsive vision-based pedestrian & obstacle hazard braking
+        // (Clear Midtown road sits at 1-12% hazard; pedestrians/obstacles spike to 60-95%!)
+        if (hazard_prob >= 0.68) || (hazard_prob >= 0.56 && aux_ctrl[2] >= 0.25) {
             eff_target = 0.0;
-        } else if hazard_prob >= 0.80 && aux_ctrl[2] >= 0.35 {
-            eff_target = eff_target.min(3.0);
+        } else if hazard_prob >= 0.48 {
+            eff_target = eff_target.min(2.2);
         }
 
         let err_v = eff_target - speed_mps;
-        if red_light {
+        if red_light || (hazard_prob >= 0.68) {
             if speed_mps < 1.2 {
-                return (steer, 0.0, 0.60);
+                return (steer, 0.0, 0.68);
             }
-            return (steer, 0.0, (0.22 + speed_mps * 0.07).clamp(0.28, 0.85));
+            return (steer, 0.0, (0.28 + speed_mps * 0.08).clamp(0.32, 0.92));
         }
-        if eff_target <= 0.45 && speed_mps < 1.0 && aux_ctrl[1] < 0.22 {
-            return (steer, 0.0, 0.58);
-        }
-        if err_v < -0.60 || (aux_ctrl[2] >= 0.50 && aux_ctrl[2] > aux_ctrl[1] + 0.25) {
-            let brk = ((-err_v) * 0.25).max(aux_ctrl[2] * 0.85).clamp(0.16, 0.95);
+        if eff_target <= 0.35 {
+            let brk = if speed_mps < 0.8 {
+                0.55
+            } else {
+                (0.22 + speed_mps * 0.07).clamp(0.22, 0.85)
+            };
             return (steer, 0.0, brk);
         }
-        if err_v > 0.12 && eff_target > 0.55 {
-            let thr = (0.22 + err_v * 0.14).clamp(0.22, 0.85);
+
+        // Silky continuous EV cruise controller (road-drag feedforward + proportional, ZERO ON/OFF step!)
+        let ff_thr = (eff_target * 0.0135).clamp(0.0, 0.18);
+        let u = ff_thr + err_v * 0.11;
+        if aux_ctrl[2] >= 0.58 && aux_ctrl[2] > aux_ctrl[1] + 0.30 && err_v < -0.4 {
+            let brk = ((-err_v) * 0.18).max(aux_ctrl[2] * 0.72).clamp(0.10, 0.90);
+            return (steer, 0.0, brk);
+        }
+        if u >= 0.0 {
+            let thr = u.clamp(0.0, 0.78);
             return (steer, thr, 0.0);
         }
-        if speed_mps < 0.5 && aux_ctrl[1] > aux_ctrl[2] + 0.10 && hazard_prob < 0.82 {
-            return (steer, aux_ctrl[1].clamp(0.26, 0.65), 0.0);
+        if u < -0.05 {
+            let brk = ((-u - 0.05) * 0.60).clamp(0.0, 0.85);
+            return (steer, 0.0, brk);
         }
         (steer, 0.0, 0.0)
     }
@@ -457,6 +512,7 @@ impl FsdCore {
 
         let (steer, throttle, brake) = Self::pure_pursuit_and_pid(
             speed_kmh,
+            nav_cmd,
             &waypoints,
             tgt_mps,
             hazard_prob,

@@ -1,6 +1,6 @@
 extends Node3D
 
-## Root orchestrator for the Tesla Model Y Juniper 9-Camera NYC Manhattan Simulator.
+## Root orchestrator for the Real Midtown Manhattan GIS Tesla Model Y Juniper 9-Camera Simulator.
 
 const WorldBuilderScript = preload("res://scripts/world_builder.gd")
 const TeslaModelYScript = preload("res://scripts/tesla_model_y.gd")
@@ -15,8 +15,13 @@ func _ready() -> void:
 	var tesla: TeslaModelY = TeslaModelYScript.new()
 	tesla.name = "TeslaModelY"
 	tesla.world_ref = world
-	# Spawn cleanly in the right-hand lane of 5th Avenue heading North (+Z) past Central Park South & Midtown!
-	tesla.position = Vector3(-2.2, 0.45, -46.0)
+	# Spawn cleanly on a legal Midtown Manhattan street near Rockefeller Center (5th Ave & 50th St)
+	if world.graph != null and world.graph.loaded:
+		var sp: Dictionary = world.graph.get_spawn_transform_near_poi("rockefeller")
+		var xf: Transform3D = sp.get("transform", Transform3D.IDENTITY)
+		tesla.transform = xf
+	else:
+		tesla.position = Vector3(-2.05, 0.45, -46.0)
 	add_child(tesla)
 	world.player_car = tesla
 

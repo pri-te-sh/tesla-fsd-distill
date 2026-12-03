@@ -63,6 +63,7 @@ This repository documents the **complete iterative engineering and scientific jo
 | **Phase 3b: Zero-Copy Native Rust Runtime** (`rust/fsd_runtime/`) | Native Godot 4.7 **Rust GDExtension** (`godot 0.5.6` `api-4-7` + `ort 2.0` dynamic ORT + pre-allocated LUT normalizer + Rust Pure Pursuit) running in-process inside Godot with zero HTTP/JPEG/Base64/Python | **Peripheral preprocessing cut to `0.15 ms`** (`4.52 ms` standalone / `4.72 ms` live in Godot); **2.27× higher live control frequency (`904` vs `398` ticks in 60s)**; **8× tighter 60s mean lane centering (`0.40 m` vs `3.20 m`, `0.01 m` red-light stop)**; **0 collisions** with zero external server running. |
 | **Phase 4.1: 4-Cam Sim + Real Co-Training** (`fsd_v2.1`) | Warm-started 240 `MobileNetV3-Small` weights from `tesla8_hybrid.pt`, added 600 Student-in-the-Loop DAgger R2 frames, co-trained jointly on 4 cameras (`3,000` Godot + `704` real frames) | Cut real Steer MAE −25.7% (`0.2184 → 0.1622`), doubled real pedal (`21% → 45%`), and completed full 90° urban right turn (`314.8 m`, `4.31 ms` Rust). |
 | **Phase 4.2: Full 8-Camera 360° FSD v2.2** (`fsd_v2_2_8cam`) | Upgraded entire stack (PyTorch, ONNX, Godot, & zero-copy Rust GDExtension) to **all 8 exterior HW4 cameras** (`2.61M` params, `5.26 MB`), scaled real training data ~3× (`1,905` train frames + `2,400` 8-cam Godot frames), added **symmetric 8-cam left-right mirroring**, **class-balanced sampling**, and an **auxiliary 5-way CE steering head** | **Best overall model on BOTH worlds:** **47.5%** exact 5-way real steering (**60.0%** on real Yaak EV CAN, **54.0%** CARLA, **82.0%** within-1-bucket), **`0.1351`** real Steer MAE (**−38.1%** vs `v2.0`, beating every prior model), **`0.69 m`** Godot sim waypoint MAE (`90.3%` hazard acc), **`0` collisions** & **`0.46 m`** 60s lane centering live in Godot at **`5.45 ms` (`183.3 FPS`)** pure Rust across all 8 cameras! |
+| **Phase 4.3: Real Midtown GIS World, FSD v2.3 & Self-Healing Loop** (`fsd_v2_3_8cam`) | Built **real NYC Open Data Midtown Manhattan GIS** (`2,832` photogrammetric buildings, `530` one-way/two-way streets, `321` intersections, `2,334` NYC signs, `17` rigged CC0 human pedestrians, interactive `[M]` A\* map); trained **FSD v2.3** on `3,800` Midtown + DAgger R2 frames (`1,029` latched Left/Right turns, zero sim mirroring, frozen visual stem) co-trained with `1,905` real frames (`real_weight=1.25`); upgraded Rust Pure Pursuit with **turn-arc lookahead & smooth continuous EV cruise**, plus **closest-lane turning, amber blinkers, autonomous `[R]` reverse, live mistake penalties, Teacher auto-rescue & dual odometer** | **Multi-turn autonomous Midtown driving (`475.9 m`, 2× 90° turns, `0.71 m` lane error, `0` collisions, `0` ped collisions, `5.6–6.6 ms` Rust)**; silky **`0.0–0.2 m/s³` SMOOTH cruise jerk** (down from `6.9 m/s³` bang-bang); **41.5%** untouched real 5-way (`74.5%` within-1, `61.5%` hazard agree); closed-loop self-healing feedback pipeline with **`6.0×` mistake-penalty loss, contrastive mistake repulsion & verified Before→After Improvement Score**. |
 
 ---
 
@@ -382,6 +383,20 @@ uv run python -m autopilot.train_fsd_v2_cotrain --epochs 16 --seq-len 6 --real-w
 
 ---
 
+## Phase 4.3: Real Midtown Manhattan GIS, Turn-Mastery FSD v2.3 & Self-Healing Feedback Loop
+
+To move beyond synthetic grids and close the live test-to-retrain loop, Phase 4.3 overhauled the simulator, controller, and training objective:
+
+- **Real Official NYC Open Data Midtown Manhattan 3D World** ([fetch_manhattan_osm.py](sim/assets_src/fetch_manhattan_osm.py), [manhattan_graph.gd](sim/godot_tesla_world/scripts/manhattan_graph.gd), [world_builder.gd](sim/godot_tesla_world/scripts/world_builder.gd)): **2,832 photogrammetric DoITT building footprints** extruded to exact roof heights (33rd–59th St), **530 real one-way/two-way streets**, **321 intersections**, **12 parks**, **2,334 batched NYC road signs**, single-sided 4-corner traffic/WALK gantries, **17 rigged animated CC0 human pedestrians** with 4-state sidewalk/curb/crosswalk behavior, and an interactive **`[M]` Midtown Navigation Map** ([manhattan_nav_map.gd](sim/godot_tesla_world/scripts/manhattan_nav_map.gd)) with clickable NYC landmarks and live A\* turn-by-turn routing.
+- **Turn-Mastery FSD v2.3 & Closest-Lane Geometry** ([train_fsd_v2_3_manhattan.py](src/autopilot/train_fsd_v2_3_manhattan.py), [tesla_fsd_v2_3_8cam_fp16.onnx](artifacts/fsd_v2/tesla_fsd_v2_3_8cam_fp16.onnx)): co-trained `3,800` Midtown + DAgger R2 8-camera frames (`1,029` latched Left/Right turns, zero sim mirroring, frozen MobileNetV3 early visual stem) jointly with `1,905` real multi-city frames (`real_weight = 1.25`). Verified on live 55s multi-turn routes (`475.9 m` Grand Central, `474.8 m` Empire State — `0.71–0.92 m` mean lane error across 90° turns, `0` collisions, `0` pedestrian collisions, `5.6–6.6 ms` Rust latency). Routes now pre-position into and exit cleanly into the **closest legal turn lane** without blocking adjacent lanes.
+- **Silky Continuous EV Cruise, Turn Signals & Autonomous Reverse `[R]`** ([core.rs](rust/fsd_runtime/src/core.rs), [tesla_model_y.gd](sim/godot_tesla_world/scripts/tesla_model_y.gd), [tesla_hud.gd](sim/godot_tesla_world/scripts/tesla_hud.gd)): replaced the discontinuous bang-bang speed PID with a continuous feedforward EV cruise controller (cutting cruise jerk from `6.9 m/s³ HARSH` down to `0.0–0.2 m/s³ SMOOTH`), added flush 3D amber turn signals + HUD green arrows for both turns and pre-turn lane changes (`[` / `]` manual override), added a rear-sensor-verified **Autonomous Reverse `[R]`** 3-point unstuck maneuver with white backup lights, and eliminated parked IMU HUD flicker with stationary deadband + 10 Hz monospace readouts.
+- **Self-Healing Feedback Loop, Mistake Penalties & Dual Odometer** ([retrain_from_feedback.sh](scripts/retrain_from_feedback.sh)):
+  - Live **Auto-Stuck / Failure Watchdog** automatically reports stalls/off-route events, hands driving to the **Expert Teacher** to rescue the car while recording every 5 Hz recovery frame, and resumes Neural FSD with a fresh GRU state.
+  - Real-time **AI Mistake Penalty & Improvement Scoreboard** penalizes pedestrian hits (`-100`, `6.0×` training loss), car collisions (`-75`, `5.0×`), red-light runs (`-40`, `4.0×`), curb mounts (`-35`, `3.8×`), and stalls (`-25`, `3.2×`) using per-frame penalty weights + **contrastive mistake-repulsion loss**, and audits every retrain with a verified **Before → After Mistake Improvement Score (`0–100%`)**.
+  - Persistent **Dual Odometer** (`TRAIN` vs. `TEST` vs. `NEW` feedback miles + `⚡RETRAIN READY` indicator) plus one-click **`[B]` Report FSD** snapshots and **`[G]` Continuous Live Feedback** collection.
+
+---
+
 ## Quick Start
 
 All three pre-trained FP16 ONNX models—**FSD v2** (`artifacts/fsd_v2/tesla_fsd_v2_fp16.onnx`, `4.07 MB`) and **Phase 1 8-Cam** (`artifacts/tesla8/tesla8_{distill,hybrid}_fp16.onnx`, `4.26 MB`)—are included in the repository so you can run the closed-loop Godot simulator immediately without downloading datasets or retraining.
@@ -399,7 +414,7 @@ uv sync --python 3.12
 ### 2. Run the Closed-Loop Godot 4.7 NYC Simulator
 
 **Fastest Path (Native Rust — Zero Server Needed!):**
-Open [sim/godot_tesla_world/project.godot](sim/godot_tesla_world/project.godot) in **Godot 4.7**, hit **Play**, and press **`P`**! `RustFsdEngine` loads `tesla_fsd_v2_fp16.onnx` natively in-process at **`~4.7 ms`** with the live 3D trajectory ribbon (press **`E`** for the built-in Manhattan Expert Driver and **`1 / 2 / 3 / 0`** for Left / Straight / Right / Auto turns).
+Open [sim/godot_tesla_world/project.godot](sim/godot_tesla_world/project.godot) in **Godot 4.7**, hit **Play**, and press **`P`**! `RustFsdEngine` automatically loads `tesla_fsd_v2_3_8cam_fp16.onnx` natively in-process at **`~5–6 ms`** with the live 3D trajectory ribbon, interactive **`[M]` Midtown Manhattan map**, **`[B]` FSD issue reporter**, **`[G]` live feedback loop**, **`[ / ]` blinkers**, **`[E]` Expert Teacher**, and **`1 / 2 / 3 / 0`** nav overrides. To fine-tune on all collected bug reports, Teacher rescues, and live feedback frames, run `./scripts/retrain_from_feedback.sh`.
 
 **Optional — Python HTTP Bridge & Local Ollama AI City Director:**
 ```bash
@@ -450,7 +465,9 @@ uv run python -m autopilot.step4_export_8cam --checkpoint artifacts/tesla8/tesla
 ```text
 tesla-fsd-distill/
 ├── artifacts/
-│   ├── fsd_v2/                        # Phase 3/4 FSD v2.0, v2.1 & 8-Cam 360° v2.2 ONNX & benchmarks
+│   ├── fsd_v2/                        # Phase 3/4 FSD v2.0–v2.3 ONNX students & benchmarks
+│   │   ├── tesla_fsd_v2_3_8cam_fp16.onnx     # Phase 4.3 Midtown Turn-Mastery 8-Cam FSD v2.3 (5.26 MB, ~6 ms Rust)
+│   │   ├── tesla_fsd_v2_3_8cam_report.json   # Phase 4.3 Midtown val, 200-frame real test & mistake audit report
 │   │   ├── tesla_fsd_v2_2_8cam_fp16.onnx     # Phase 4.2 Full 8-Cam 360° FSD v2.2 (5.26 MB, 183 FPS Rust)
 │   │   ├── tesla_fsd_v2_1_cotrain_fp16.onnx  # Phase 4.1 4-Cam Sim+Real Co-Trained FSD v2.1 (253 FPS Rust)
 │   │   ├── tesla_fsd_v2_fp16.onnx     # Phase 3 Sim-Only FSD v2.0 baseline (221 FPS Rust)

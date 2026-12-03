@@ -12,6 +12,7 @@ class_name TeslaHUD
 ##  - Top-Left: Controls & Live FPS / Lighting / NYC Zone status
 
 const GForceMeterScript = preload("res://scripts/g_force_meter.gd")
+const ManhattanNavMapScript = preload("res://scripts/manhattan_nav_map.gd")
 
 const CAM_LABELS: Dictionary = {
 	"front_main": "FRONT MAIN",
@@ -51,6 +52,33 @@ var _jerk_bar: ProgressBar
 var _momentum_text: Label
 var _grip_text: Label
 
+# Interactive Midtown Manhattan Navigation Map & Turn-by-Turn Banner
+var _nav_banner: PanelContainer
+var _nav_turn_label: Label
+var _nav_dest_label: Label
+var _nav_map: ManhattanNavMap
+var _map_overlay: PanelContainer
+var _map_poi_box: VBoxContainer
+var _map_expanded: bool = false
+
+# Turn signal HUD arrows & One-Click FSD Issue Reporter button + toast
+var _sig_left_lbl: Label
+var _sig_right_lbl: Label
+var _report_btn: Button
+var _loop_btn: Button
+var _report_toast_panel: PanelContainer
+var _report_toast_lbl: Label
+
+# Top-center AI Mistake Penalty & Improvement Scoreboard
+var _score_card: PanelContainer
+var _score_main_lbl: Label
+var _score_sub_lbl: Label
+var _score_flash_panel: PanelContainer
+var _score_flash_lbl: Label
+var _odo_label: Label
+var _imu_ui_timer: float = 0.0
+var _mono_font: SystemFont = null
+
 
 func setup(tesla_car: TeslaModelY, world_builder: WorldBuilder) -> void:
 	car = tesla_car
@@ -65,6 +93,8 @@ func _input(event: InputEvent) -> void:
 			_help_panel.visible = not _help_panel.visible
 		elif k.keycode == KEY_L and world != null:
 			world.cycle_lighting_preset()
+		elif k.keycode == KEY_M:
+			_toggle_expanded_map()
 
 
 func _make_card_style(bg: Color = Color(0.05, 0.07, 0.11, 0.84), border: Color = Color(0.24, 0.32, 0.45, 0.55), radius: int = 10) -> StyleBoxFlat:
@@ -112,9 +142,9 @@ func _build_ui() -> void:
 	var keys_lbl := Label.new()
 	keys_lbl.text = (
 		"W/S or ↑/↓ : Drive / Reverse   |   A/D or ←/→ : Steer   |   Space : Brake\n"
-		+ "C : View   |   V : Toggle 9-Cams   |   L : Lighting   |   H : Help\n"
+		+ "M : Manhattan Nav Map   |   C : View   |   V : 9-Cams   |   L : Lighting   |   H : Help\n"
 		+ "P : Neural FSD v2   |   E : Expert Driver   |   1/2/3/0 : Nav (L/S/R/Auto)\n"
-		+ "K : Record 9-Cam+IMU   |   R : Respawn   |   F : Flip"
+		+ "B : Report FSD   |   G : Live Feedback Loop   |   [ / ] : Blinkers   |   R : Respawn"
 	)
 	keys_lbl.add_theme_font_size_override("font_size", 11)
 	keys_lbl.add_theme_color_override("font_color", Color(0.72, 0.79, 0.88))
@@ -192,22 +222,28 @@ func _build_ui() -> void:
 	g_stats.add_theme_constant_override("separation", 6)
 	g_row.add_child(g_stats)
 
+	_mono_font = SystemFont.new()
+	_mono_font.font_names = PackedStringArray(["SF Mono", "Menlo", "Monaco", "Courier New", "monospace"])
+
 	_g_text = Label.new()
-	_g_text.text = "Long G:  +0.00 G\nLat  G:  +0.00 G\nVert G:  +1.00 G\nTotal :   0.00 G (Pk 0.00)"
-	_g_text.add_theme_font_size_override("font_size", 14)
+	_g_text.text = "Long G: +0.00 G\nLat  G: +0.00 G\nVert G: +1.00 G\nTotal :  0.00 G (Pk 0.00)"
+	_g_text.add_theme_font_override("font", _mono_font)
+	_g_text.add_theme_font_size_override("font_size", 13)
 	_g_text.add_theme_color_override("font_color", Color(0.92, 0.96, 1.0))
 	g_stats.add_child(_g_text)
 
 	_brake_phys_text = Label.new()
-	_brake_phys_text.text = "Brake: 0% | Regen: 0 kW\nDecel: 0.0 m/s² | Stop: 0.0 m"
-	_brake_phys_text.add_theme_font_size_override("font_size", 13)
+	_brake_phys_text.text = "Brake:  0% | Regen:  0 kW\nDecel: 0.0 m/s² | Stop: 0.0 m"
+	_brake_phys_text.add_theme_font_override("font", _mono_font)
+	_brake_phys_text.add_theme_font_size_override("font_size", 12)
 	_brake_phys_text.add_theme_color_override("font_color", Color(0.98, 0.64, 0.46))
 	g_stats.add_child(_brake_phys_text)
 
 	# Jerk & Ride Comfort Meter (key Autopilot smoothness signal!)
 	_jerk_text = Label.new()
-	_jerk_text.text = "Jerk: 0.0 m/s³ (Long 0.0 | Lat 0.0) — SMOOTH"
-	_jerk_text.add_theme_font_size_override("font_size", 14)
+	_jerk_text.text = "Jerk: 0.0 m/s³ (Lon +0.0 | Lat +0.0) — SMOOTH"
+	_jerk_text.add_theme_font_override("font", _mono_font)
+	_jerk_text.add_theme_font_size_override("font_size", 13)
 	_jerk_text.add_theme_color_override("font_color", Color(0.45, 0.92, 0.65))
 	rv.add_child(_jerk_text)
 
@@ -217,16 +253,18 @@ func _build_ui() -> void:
 	# Momentum, Yaw, Slip & Attitude
 	_momentum_text = Label.new()
 	_momentum_text.text = (
-		"Lat Momentum: +0 kg·m/s   |  Fwd: +0 kg·m/s\n"
-		+ "Yaw Rate: +0.0°/s  |  Slip: +0.0°  |  Roll/Pitch: 0.0°/0.0°"
+		"Lat Mom:    +0 kg·m/s | Fwd:     +0 kg·m/s\n"
+		+ "Yaw: +0.0°/s | Slip: +0.0° | R/P: +0.0°/+0.0°"
 	)
-	_momentum_text.add_theme_font_size_override("font_size", 13)
+	_momentum_text.add_theme_font_override("font", _mono_font)
+	_momentum_text.add_theme_font_size_override("font_size", 12)
 	_momentum_text.add_theme_color_override("font_color", Color(0.82, 0.89, 0.96))
 	rv.add_child(_momentum_text)
 
 	_grip_text = Label.new()
 	_grip_text.text = "Grip  FL:100%  FR:100%  RL:100%  RR:100%  |  ABS: OFF"
-	_grip_text.add_theme_font_size_override("font_size", 13)
+	_grip_text.add_theme_font_override("font", _mono_font)
+	_grip_text.add_theme_font_size_override("font_size", 12)
 	_grip_text.add_theme_color_override("font_color", Color(0.68, 0.84, 0.98))
 	rv.add_child(_grip_text)
 
@@ -250,27 +288,48 @@ func _build_ui() -> void:
 	cluster.anchor_bottom = 1.0
 	cluster.offset_left = 18
 	cluster.offset_right = 490
-	cluster.offset_top = -124
+	cluster.offset_top = -144
 	cluster.offset_bottom = -16
 	cluster.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(cluster)
 
+	var cluster_v := VBoxContainer.new()
+	cluster_v.add_theme_constant_override("separation", 4)
+	cluster.add_child(cluster_v)
+
 	var ch := HBoxContainer.new()
 	ch.add_theme_constant_override("separation", 16)
 	ch.alignment = BoxContainer.ALIGNMENT_CENTER
-	cluster.add_child(ch)
+	cluster_v.add_child(ch)
 
 	var speed_box := VBoxContainer.new()
 	speed_box.alignment = BoxContainer.ALIGNMENT_CENTER
-	speed_box.custom_minimum_size = Vector2(114, 0)
+	speed_box.custom_minimum_size = Vector2(138, 0)
 	ch.add_child(speed_box)
+
+	var gear_sig_row := HBoxContainer.new()
+	gear_sig_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	gear_sig_row.add_theme_constant_override("separation", 8)
+	speed_box.add_child(gear_sig_row)
+
+	_sig_left_lbl = Label.new()
+	_sig_left_lbl.text = "◀"
+	_sig_left_lbl.add_theme_font_size_override("font_size", 16)
+	_sig_left_lbl.add_theme_color_override("font_color", Color(0.20, 0.25, 0.30, 0.55))
+	gear_sig_row.add_child(_sig_left_lbl)
 
 	_gear_label = Label.new()
 	_gear_label.text = "P  R  N  [D]"
 	_gear_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_gear_label.add_theme_font_size_override("font_size", 11)
 	_gear_label.add_theme_color_override("font_color", Color(0.55, 0.65, 0.78))
-	speed_box.add_child(_gear_label)
+	gear_sig_row.add_child(_gear_label)
+
+	_sig_right_lbl = Label.new()
+	_sig_right_lbl.text = "▶"
+	_sig_right_lbl.add_theme_font_size_override("font_size", 16)
+	_sig_right_lbl.add_theme_color_override("font_color", Color(0.20, 0.25, 0.30, 0.55))
+	gear_sig_row.add_child(_sig_right_lbl)
 
 	_speed_label = Label.new()
 	_speed_label.text = "0"
@@ -311,6 +370,236 @@ func _build_ui() -> void:
 	_steer_bar = _make_labeled_bar(bars_box, "STEER", -1.0, 1.0, 0.0, Color(0.28, 0.62, 1.0))
 	_throttle_bar = _make_labeled_bar(bars_box, "POWER", 0.0, 1.0, 0.0, Color(0.18, 0.82, 0.52))
 	_brake_bar = _make_labeled_bar(bars_box, "BRAKE", 0.0, 1.0, 0.0, Color(0.95, 0.28, 0.25))
+
+	var odo_sep := HSeparator.new()
+	cluster_v.add_child(odo_sep)
+
+	_odo_label = Label.new()
+	_odo_label.text = "ODO  TRAIN: 0.00 mi  •  TEST: 0.00 mi  •  NEW: +0.00 mi  •  TRIP: 0.00 mi"
+	_odo_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_odo_label.add_theme_font_size_override("font_size", 11)
+	_odo_label.add_theme_color_override("font_color", Color(0.74, 0.86, 0.96))
+	cluster_v.add_child(_odo_label)
+
+	# --- BOTTOM-CENTER: One-Click FSD Issue Snapshot Reporter Button + Toast ---
+	_report_btn = Button.new()
+	_report_btn.text = "⚑ Report FSD [B]"
+	_report_btn.tooltip_text = "Snapshot 20 frames (pre+post) + screenshot labeled with Expert Teacher for next training run!"
+	_report_btn.anchor_left = 0.0
+	_report_btn.anchor_right = 0.0
+	_report_btn.anchor_top = 1.0
+	_report_btn.anchor_bottom = 1.0
+	_report_btn.offset_left = 502
+	_report_btn.offset_right = 716
+	_report_btn.offset_top = -114
+	_report_btn.offset_bottom = -72
+	_report_btn.add_theme_font_size_override("font_size", 13)
+	_report_btn.add_theme_color_override("font_color", Color(1.0, 0.94, 0.90))
+	var rep_normal := _make_card_style(Color(0.55, 0.14, 0.14, 0.92), Color(1.0, 0.42, 0.32, 0.85), 10)
+	var rep_hover := _make_card_style(Color(0.72, 0.18, 0.18, 0.96), Color(1.0, 0.56, 0.40, 1.0), 10)
+	var rep_press := _make_card_style(Color(0.85, 0.26, 0.16, 1.0), Color(1.0, 0.78, 0.45, 1.0), 10)
+	_report_btn.add_theme_stylebox_override("normal", rep_normal)
+	_report_btn.add_theme_stylebox_override("hover", rep_hover)
+	_report_btn.add_theme_stylebox_override("pressed", rep_press)
+	_report_btn.focus_mode = Control.FOCUS_NONE
+	_report_btn.pressed.connect(func():
+		if car != null:
+			car.report_fsd_issue("")
+	)
+	root.add_child(_report_btn)
+
+	_loop_btn = Button.new()
+	_loop_btn.text = "⟳ Loop: ON (+0)"
+	_loop_btn.tooltip_text = "Continuous Feedback Loop [G]: auto-collects FSD/Teacher data & auto-rescues when stuck!"
+	_loop_btn.anchor_left = 0.0
+	_loop_btn.anchor_right = 0.0
+	_loop_btn.anchor_top = 1.0
+	_loop_btn.anchor_bottom = 1.0
+	_loop_btn.offset_left = 502
+	_loop_btn.offset_right = 716
+	_loop_btn.offset_top = -64
+	_loop_btn.offset_bottom = -22
+	_loop_btn.add_theme_font_size_override("font_size", 12)
+	_loop_btn.add_theme_color_override("font_color", Color(0.84, 1.0, 0.92))
+	var lp_on := _make_card_style(Color(0.06, 0.24, 0.16, 0.92), Color(0.22, 0.86, 0.54, 0.85), 10)
+	var lp_hov := _make_card_style(Color(0.10, 0.34, 0.22, 0.96), Color(0.32, 0.96, 0.64, 1.0), 10)
+	_loop_btn.add_theme_stylebox_override("normal", lp_on)
+	_loop_btn.add_theme_stylebox_override("hover", lp_hov)
+	_loop_btn.add_theme_stylebox_override("pressed", lp_hov)
+	_loop_btn.focus_mode = Control.FOCUS_NONE
+	_loop_btn.pressed.connect(func():
+		if car != null:
+			car.toggle_live_feedback_loop()
+	)
+	root.add_child(_loop_btn)
+
+	_report_toast_panel = PanelContainer.new()
+	_report_toast_panel.add_theme_stylebox_override("panel", _make_card_style(Color(0.06, 0.16, 0.10, 0.94), Color(0.24, 0.88, 0.52, 0.90), 10))
+	_report_toast_panel.anchor_left = 0.0
+	_report_toast_panel.anchor_right = 0.0
+	_report_toast_panel.anchor_top = 1.0
+	_report_toast_panel.anchor_bottom = 1.0
+	_report_toast_panel.offset_left = 18
+	_report_toast_panel.offset_right = 716
+	_report_toast_panel.offset_top = -164
+	_report_toast_panel.offset_bottom = -126
+	_report_toast_panel.visible = false
+	_report_toast_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_report_toast_panel)
+
+	_report_toast_lbl = Label.new()
+	_report_toast_lbl.text = ""
+	_report_toast_lbl.add_theme_font_size_override("font_size", 12)
+	_report_toast_lbl.add_theme_color_override("font_color", Color(0.84, 1.0, 0.90))
+	_report_toast_panel.add_child(_report_toast_lbl)
+
+	# --- TOP-CENTER: Live AI Mistake Penalty & Improvement Scoreboard ---
+	_score_card = PanelContainer.new()
+	_score_card.add_theme_stylebox_override("panel", _make_card_style(Color(0.05, 0.075, 0.12, 0.88), Color(0.32, 0.54, 0.86, 0.70), 10))
+	_score_card.position = Vector2(452, 16)
+	_score_card.custom_minimum_size = Vector2(296, 0)
+	_score_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_score_card)
+
+	var scv := VBoxContainer.new()
+	scv.add_theme_constant_override("separation", 2)
+	_score_card.add_child(scv)
+
+	_score_main_lbl = Label.new()
+	_score_main_lbl.text = "AI SCORE: +0  |  IMP: +0  |  PEN: -0"
+	_score_main_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_score_main_lbl.add_theme_font_size_override("font_size", 12)
+	_score_main_lbl.add_theme_color_override("font_color", Color(0.42, 0.94, 0.66))
+	scv.add_child(_score_main_lbl)
+
+	_score_sub_lbl = Label.new()
+	_score_sub_lbl.text = "Mistakes: Ped 0 • Car 0 • Curb 0 • Red 0 • Stk 0"
+	_score_sub_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_score_sub_lbl.add_theme_font_size_override("font_size", 11)
+	_score_sub_lbl.add_theme_color_override("font_color", Color(0.76, 0.84, 0.92))
+	scv.add_child(_score_sub_lbl)
+
+	_score_flash_panel = PanelContainer.new()
+	_score_flash_panel.add_theme_stylebox_override("panel", _make_card_style(Color(0.10, 0.05, 0.06, 0.92), Color(1.0, 0.36, 0.30, 0.90), 8))
+	_score_flash_panel.position = Vector2(452, 74)
+	_score_flash_panel.custom_minimum_size = Vector2(296, 0)
+	_score_flash_panel.visible = false
+	_score_flash_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_score_flash_panel)
+
+	_score_flash_lbl = Label.new()
+	_score_flash_lbl.text = ""
+	_score_flash_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_score_flash_lbl.add_theme_font_size_override("font_size", 11)
+	_score_flash_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.86))
+	_score_flash_panel.add_child(_score_flash_lbl)
+
+	# --- TOP-LEFT (BELOW HELP): Tesla Turn-by-Turn Manhattan Navigation Pill ---
+	_nav_banner = PanelContainer.new()
+	_nav_banner.add_theme_stylebox_override("panel", _make_card_style(Color(0.04, 0.08, 0.16, 0.92), Color(0.22, 0.68, 1.0, 0.78), 12))
+	_nav_banner.position = Vector2(16, 198)
+	_nav_banner.custom_minimum_size = Vector2(360, 0)
+	_nav_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_nav_banner)
+
+	var nbv := VBoxContainer.new()
+	nbv.add_theme_constant_override("separation", 2)
+	_nav_banner.add_child(nbv)
+
+	_nav_turn_label = Label.new()
+	_nav_turn_label.text = "↑ Computing Midtown Manhattan Route..."
+	_nav_turn_label.add_theme_font_size_override("font_size", 14)
+	_nav_turn_label.add_theme_color_override("font_color", Color(0.32, 0.86, 1.0))
+	nbv.add_child(_nav_turn_label)
+
+	_nav_dest_label = Label.new()
+	_nav_dest_label.text = "Destination: Times Square  •  Press [M] for Interactive Map"
+	_nav_dest_label.add_theme_font_size_override("font_size", 11)
+	_nav_dest_label.add_theme_color_override("font_color", Color(0.84, 0.90, 0.96))
+	nbv.add_child(_nav_dest_label)
+
+	# --- MIDDLE-LEFT: Live Midtown Manhattan GIS Minimap (Click or press [M] to expand!) ---
+	_map_overlay = PanelContainer.new()
+	_map_overlay.add_theme_stylebox_override("panel", _make_card_style(Color(0.03, 0.045, 0.075, 0.95), Color(0.26, 0.56, 0.92, 0.80), 12))
+	_map_overlay.position = Vector2(16, 260)
+	_map_overlay.size = Vector2(300, 260)
+	_map_overlay.clip_contents = true
+	root.add_child(_map_overlay)
+
+	var map_hbox := HBoxContainer.new()
+	map_hbox.add_theme_constant_override("separation", 10)
+	map_hbox.clip_contents = true
+	_map_overlay.add_child(map_hbox)
+
+	_nav_map = ManhattanNavMapScript.new()
+	_nav_map.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_nav_map.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_nav_map.clip_contents = true
+	_nav_map.mouse_filter = Control.MOUSE_FILTER_STOP
+	map_hbox.add_child(_nav_map)
+
+	_map_poi_box = VBoxContainer.new()
+	_map_poi_box.custom_minimum_size = Vector2(215, 0)
+	_map_poi_box.add_theme_constant_override("separation", 6)
+	_map_poi_box.visible = false
+	map_hbox.add_child(_map_poi_box)
+
+	var poi_hdr := Label.new()
+	poi_hdr.text = "NYC DESTINATIONS"
+	poi_hdr.add_theme_font_size_override("font_size", 13)
+	poi_hdr.add_theme_color_override("font_color", Color(0.45, 0.84, 1.0))
+	_map_poi_box.add_child(poi_hdr)
+
+	if world != null and world.graph != null and world.graph.loaded:
+		_nav_map.setup(world.graph, car, car.expert if car != null else null)
+		_nav_map.destination_selected.connect(_on_map_destination_selected)
+		_nav_map.start_selected.connect(_on_map_start_selected)
+		_nav_map.toggle_expand_requested.connect(_toggle_expanded_map)
+		for poi in world.graph.pois:
+			var btn := Button.new()
+			btn.text = "%s" % str(poi["name"])
+			btn.tooltip_text = str(poi["subtitle"])
+			btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			btn.add_theme_font_size_override("font_size", 12)
+			var p_nid: int = int(poi["node_id"])
+			var p_name: String = str(poi["name"])
+			btn.pressed.connect(func(): _on_map_destination_selected(p_nid, p_name))
+			_map_poi_box.add_child(btn)
+
+	var close_btn := Button.new()
+	close_btn.text = "Close Map [M]"
+	close_btn.add_theme_font_size_override("font_size", 12)
+	close_btn.pressed.connect(_toggle_expanded_map)
+	_map_poi_box.add_child(close_btn)
+
+
+func _toggle_expanded_map() -> void:
+	if _map_overlay == null or _nav_map == null:
+		return
+	_map_expanded = not _map_expanded
+	_nav_map.set_expanded(_map_expanded)
+	_map_poi_box.visible = _map_expanded
+	if _map_expanded:
+		var vp_sz: Vector2 = get_viewport().get_visible_rect().size
+		_map_overlay.position = Vector2(36, 36)
+		_map_overlay.size = Vector2(maxf(720.0, vp_sz.x - 72.0), maxf(540.0, vp_sz.y - 72.0))
+	else:
+		_map_overlay.position = Vector2(16, 260)
+		_map_overlay.size = Vector2(300, 260)
+
+
+func _on_map_destination_selected(node_id: int, label: String) -> void:
+	if car != null and car.expert != null:
+		car.expert.set_destination_node(node_id, label)
+		if _map_expanded:
+			_toggle_expanded_map()
+
+
+func _on_map_start_selected(node_id: int, _label: String) -> void:
+	if car != null and car.has_method("teleport_to_graph_node"):
+		car.teleport_to_graph_node(node_id)
+		if _map_expanded:
+			_toggle_expanded_map()
 
 
 func _make_bar(min_v: float, max_v: float, init_v: float, fill_col: Color, h: int = 10) -> ProgressBar:
@@ -376,7 +665,11 @@ func _make_cam_tile(cam_name: String, title: String, sz: Vector2) -> Control:
 	return box
 
 
-func _process(_delta: float) -> void:
+func _nz(v: float, eps: float = 0.005) -> float:
+	return 0.0 if absf(v) < eps else v
+
+
+func _process(delta: float) -> void:
 	if car == null:
 		return
 
@@ -399,7 +692,27 @@ func _process(_delta: float) -> void:
 	_throttle_bar.value = car.current_throttle
 	_brake_bar.value = car.current_brake
 
-	if car.autopilot_enabled:
+	# Digital Dual Odometer (Training Miles vs. Testing Miles + Retrain-Ready indicator!)
+	if _odo_label != null:
+		var new_reps: int = maxi(0, car.bug_report_count - car.odo_last_trained_reports)
+		var retrain_ready: bool = (car.odo_pending_feedback_miles >= 1.5) or (new_reps >= 15)
+		var ready_tag: String = "  ⚡RETRAIN READY" if retrain_ready else ""
+		_odo_label.text = "ODO  TRAIN: %.2f mi  |  TEST: %.2f mi  |  NEW: +%.2f mi  |  TRIP: %.2f%s" % [
+			car.odo_training_miles,
+			car.odo_testing_fsd_miles,
+			car.odo_pending_feedback_miles,
+			car.odo_trip_miles,
+			ready_tag,
+		]
+		_odo_label.add_theme_color_override("font_color", Color(1.0, 0.82, 0.32) if retrain_ready else Color(0.74, 0.86, 0.96))
+
+	if car.auto_reverse_active:
+		_mode_badge.text = "⟲ AUTO-REVERSE [R] (clearing obstacle)"
+		_mode_badge.add_theme_color_override("font_color", Color(0.32, 0.92, 1.0))
+	elif car.auto_teacher_rescue_active:
+		_mode_badge.text = "⚡ AUTO-TEACHER RESCUE (driving + learning)"
+		_mode_badge.add_theme_color_override("font_color", Color(1.0, 0.78, 0.20))
+	elif car.autopilot_enabled:
 		_mode_badge.text = "● %s" % car.autopilot_status
 		_mode_badge.add_theme_color_override("font_color", Color(0.28, 0.68, 1.0))
 	elif car.expert_enabled:
@@ -414,80 +727,160 @@ func _process(_delta: float) -> void:
 	else:
 		_rec_badge.text = ("Saved: %d" % car.recorded_frames) if car.recorded_frames > 0 else ""
 
+	# Live green Tesla turn-signal HUD arrows (synced with 3D exterior amber blinkers)
+	if _sig_left_lbl != null and _sig_right_lbl != null:
+		var l_on: bool = (car.turn_signal_dir < 0) and car.turn_signal_blink_on
+		var r_on: bool = (car.turn_signal_dir > 0) and car.turn_signal_blink_on
+		_sig_left_lbl.add_theme_color_override("font_color", Color(0.16, 0.96, 0.44, 1.0) if l_on else Color(0.20, 0.25, 0.30, 0.45))
+		_sig_right_lbl.add_theme_color_override("font_color", Color(0.16, 0.96, 0.44, 1.0) if r_on else Color(0.20, 0.25, 0.30, 0.45))
+
+	# One-click FSD Issue Reporter button badge & toast banner
+	if _report_btn != null:
+		if car.bug_report_count > 0:
+			_report_btn.text = "⚑ Report FSD [B] (%d)" % car.bug_report_count
+		else:
+			_report_btn.text = "⚑ Report FSD [B]"
+	if _loop_btn != null:
+		if car.auto_teacher_rescue_active:
+			_loop_btn.text = "⚡ RESCUE #%d (+%d)" % [car.auto_rescue_count, car.live_feedback_frames]
+			_loop_btn.add_theme_color_override("font_color", Color(1.0, 0.88, 0.35))
+		elif car.live_feedback_enabled:
+			var r_str: String = (" • %dr" % car.auto_rescue_count) if car.auto_rescue_count > 0 else ""
+			_loop_btn.text = "⟳ Loop: ON (+%d%s)" % [car.live_feedback_frames, r_str]
+			_loop_btn.add_theme_color_override("font_color", Color(0.84, 1.0, 0.92))
+		else:
+			_loop_btn.text = "⟳ Loop: OFF (%d)" % car.live_feedback_frames
+			_loop_btn.add_theme_color_override("font_color", Color(0.65, 0.70, 0.76))
+	if _report_toast_panel != null and _report_toast_lbl != null:
+		if car.bug_report_toast_timer > 0.0 and not car.bug_report_toast_text.is_empty():
+			_report_toast_panel.visible = true
+			_report_toast_lbl.text = car.bug_report_toast_text
+		else:
+			_report_toast_panel.visible = false
+
+	# Live AI Mistake Penalty & Improvement Scoreboard
+	if _score_main_lbl != null and _score_sub_lbl != null:
+		var fix_tag: String = (" | Fix %.0f%%" % car.last_retrain_improvement_pct) if car.last_retrain_improvement_pct >= 0.0 else ""
+		_score_main_lbl.text = "AI SCORE: %+d | IMP +%d | PEN -%d%s" % [
+			car.fsd_score, car.fsd_improvement_score, car.fsd_penalty_score, fix_tag
+		]
+		var sc_col: Color = Color(0.32, 0.94, 0.58) if car.fsd_score >= 0 else Color(1.0, 0.36, 0.32)
+		_score_main_lbl.add_theme_color_override("font_color", sc_col)
+		var mc: Dictionary = car.mistake_counts
+		_score_sub_lbl.text = "Mistakes: Ped %d • Car %d • Curb %d • Red %d • Stk %d" % [
+			int(mc.get("pedestrian", 0)),
+			int(mc.get("vehicle", 0)),
+			int(mc.get("curb", 0)),
+			int(mc.get("red_light", 0)),
+			int(mc.get("stuck", 0)) + int(mc.get("off_route", 0)),
+		]
+	if _score_flash_panel != null and _score_flash_lbl != null:
+		if car.score_event_timer > 0.0 and not car.score_event_text.is_empty():
+			_score_flash_panel.visible = true
+			_score_flash_lbl.text = car.score_event_text
+			_score_flash_lbl.add_theme_color_override("font_color", car.score_event_color)
+		else:
+			_score_flash_panel.visible = false
+
 	# --- Update Right-Side Live 6-DOF Physics / IMU / G-Force Telemetry ---
+	# Smooth 60 FPS G-meter graphic + calm 10 Hz monospace text refresh (zero flicker!)
 	if _g_meter != null:
 		_g_meter.update_g(car.g_lat, car.g_long, car.g_total, car.g_history)
 
-	_g_text.text = "Long G: %+.2f G\nLat  G: %+.2f G\nVert G: %+.2f G\nTotal :  %.2f G (Pk %.2f)" % [
-		car.g_long, car.g_lat, car.g_vert, car.g_total, car.peak_g_total
-	]
-	_brake_phys_text.text = "Brake: %d%% | Regen: %.0f kW\nDecel: %.1f m/s² | Stop: %.1f m" % [
-		int(round(car.brake_pressure_pct)), car.regen_power_kw, car.decel_mps2, car.est_stop_dist_m
-	]
+	_imu_ui_timer += delta
+	if _imu_ui_timer >= 0.10:
+		_imu_ui_timer = 0.0
+		var gl: float = _nz(car.g_long, 0.008)
+		var ga: float = _nz(car.g_lat, 0.008)
+		var gv: float = _nz(car.g_vert, 0.008)
+		var gt: float = _nz(car.g_total, 0.008)
+		var jl: float = _nz(car.jerk_long, 0.08)
+		var ja: float = _nz(car.jerk_lat, 0.08)
+		var jt: float = _nz(car.jerk_total, 0.08)
+		var lat_m: int = 0 if absf(car.lateral_momentum) < 15.0 else int(round(car.lateral_momentum))
+		var fwd_m: int = 0 if absf(car.forward_momentum) < 15.0 else int(round(car.forward_momentum))
 
-	var comfort: String = "SMOOTH"
-	var j_col := Color(0.32, 0.90, 0.58)
-	if car.jerk_total > 5.5:
-		comfort = "HARSH"
-		j_col = Color(1.0, 0.30, 0.28)
-	elif car.jerk_total > 2.4:
-		comfort = "FIRM"
-		j_col = Color(1.0, 0.78, 0.22)
-	_jerk_text.text = "Jerk: %.1f m/s³ (Lon %+.1f | Lat %+.1f) — %s" % [
-		car.jerk_total, car.jerk_long, car.jerk_lat, comfort
-	]
-	_jerk_text.add_theme_color_override("font_color", j_col)
-	_jerk_bar.value = clampf(car.jerk_total, 0.0, 10.0)
+		_g_text.text = "Long G: %+.2f G\nLat  G: %+.2f G\nVert G: %+.2f G\nTotal :  %.2f G (Pk %.2f)" % [
+			gl, ga, gv, gt, car.peak_g_total
+		]
+		var brk_pct: int = 0 if car.speed_kmh < 0.35 and not car.autopilot_enabled and not car.expert_enabled else int(round(car.brake_pressure_pct))
+		_brake_phys_text.text = "Brake: %2d%% | Regen: %2.0f kW\nDecel: %.1f m/s² | Stop: %.1f m" % [
+			brk_pct, car.regen_power_kw, _nz(car.decel_mps2, 0.08), _nz(car.est_stop_dist_m, 0.08)
+		]
 
-	_momentum_text.text = (
-		"Lat Momentum: %+d kg·m/s  |  Fwd: %+d kg·m/s\n"
-		+ "Yaw: %+.1f°/s  |  Slip: %+.1f°  |  Roll/Pitch: %+.1f°/%+.1f°"
-	) % [
-		int(round(car.lateral_momentum)),
-		int(round(car.forward_momentum)),
-		car.yaw_rate_deg,
-		car.slip_angle_deg,
-		car.body_roll_deg,
-		car.body_pitch_deg,
-	]
+		var comfort: String = "SMOOTH"
+		var j_col := Color(0.32, 0.90, 0.58)
+		if jt > 5.5:
+			comfort = "HARSH"
+			j_col = Color(1.0, 0.30, 0.28)
+		elif jt > 2.4:
+			comfort = "FIRM"
+			j_col = Color(1.0, 0.78, 0.22)
+		_jerk_text.text = "Jerk: %.1f m/s³ (Lon %+.1f | Lat %+.1f) — %s" % [jt, jl, ja, comfort]
+		_jerk_text.add_theme_color_override("font_color", j_col)
+		_jerk_bar.value = clampf(jt, 0.0, 10.0)
 
-	_grip_text.text = "Grip  FL:%d%%  FR:%d%%  RL:%d%%  RR:%d%%  |  ABS: %s" % [
-		int(round(car.wheel_grip[0] * 100.0)),
-		int(round(car.wheel_grip[1] * 100.0)),
-		int(round(car.wheel_grip[2] * 100.0)),
-		int(round(car.wheel_grip[3] * 100.0)),
-		"ACTIVE!" if car.abs_active else "OFF",
-	]
+		_momentum_text.text = (
+			"Lat Mom: %+5d kg·m/s | Fwd: %+6d kg·m/s\n"
+			+ "Yaw: %+.1f°/s | Slip: %+.1f° | R/P: %+.1f°/%+.1f°"
+		) % [
+			lat_m,
+			fwd_m,
+			_nz(car.yaw_rate_deg, 0.08),
+			_nz(car.slip_angle_deg, 0.08),
+			_nz(car.body_roll_deg, 0.08),
+			_nz(car.body_pitch_deg, 0.08),
+		]
+
+		_grip_text.text = "Grip  FL:%3d%% FR:%3d%% RL:%3d%% RR:%3d%% | ABS: %s" % [
+			int(round(car.wheel_grip[0] * 100.0)),
+			int(round(car.wheel_grip[1] * 100.0)),
+			int(round(car.wheel_grip[2] * 100.0)),
+			int(round(car.wheel_grip[3] * 100.0)),
+			"ACTIVE!" if car.abs_active else "OFF",
+		]
 
 	if world != null:
 		var mem_mb: float = float(OS.get_static_memory_usage()) / (1024.0 * 1024.0)
-		_info_label.text = "Block (%d,%d) • %d Chunks • Pool %dc/%dp/%da • %.0f MB • %d FPS" % [
-			world.current_chunk.x,
-			world.current_chunk.y,
+		_info_label.text = "%s • %s • %d Bldgs • %dc/%dp • %.0f MB • %d FPS" % [
+			world.current_street_name,
+			world.current_neighborhood,
 			world.loaded_chunk_count,
 			world.active_vehicle_count,
 			world.active_ped_count,
-			world.active_animal_count,
 			mem_mb,
 			Engine.get_frames_per_second(),
 		]
-		_director_label.text = "S1 %s\nS2 %s" % [world.ai_d1_summary, world.ai_gemma_summary]
+		_director_label.text = "%s\n%s" % [world.ai_d1_summary, world.ai_gemma_summary]
 
-	if car.last_decision.size() > 0:
-		var ans: Dictionary = car.last_decision.get("answers", {})
-		var ctrl: Dictionary = car.last_decision.get("controls", {})
-		var st_ch: String = str(ans.get("steering", {}).get("choice", "?"))
-		var pd_ch: String = str(ans.get("pedal", {}).get("choice", "?"))
-		var haz: float = float(ans.get("hazard", {}).get("noul", 0.0)) * 100.0
-		var tgt_kmh: float = float(car.last_decision.get("target_speed_kmh", 0.0))
-		var c_str: float = float(ctrl.get("steer", 0.0))
-		var c_thr: float = float(ctrl.get("throttle", 0.0)) * 100.0
-		var c_brk: float = float(ctrl.get("brake", 0.0)) * 100.0
-		var nav_str: String = "AUTO"
-		if car.expert != null:
-			var nc: int = car.expert.next_nav_cmd
-			nav_str = "← LEFT" if nc < 0 else ("→ RIGHT" if nc > 0 else "↑ STRAIGHT")
-		_decision_label.text = "%s (%.1fms) | Nav: %s | Tgt: %.0f km/h\n%s | %s | Haz %.0f%% | Steer %+.2f Thr %.0f%% Brk %.0f%%" % [
-			str(car.last_decision.get("model", "fsd_v2")),
-			car.last_latency_ms, nav_str, tgt_kmh, st_ch, pd_ch, haz, c_str, c_thr, c_brk
+	if car.expert != null and _nav_turn_label != null and _nav_dest_label != null:
+		_nav_turn_label.text = car.expert.next_turn_text
+		_nav_dest_label.text = "Dest: %s (%.0fm remaining)  •  Press [M] for Full Map" % [
+			car.expert.destination_name, car.expert.remaining_dist_m
 		]
+		if _nav_map != null and _nav_map.expert == null:
+			_nav_map.expert = car.expert
+
+	if car.expert != null:
+		var lane_err_m: float = car.expert.last_lane_error_m
+		var ped_tag: String = "PED %.1fm!" % car.expert.last_pedestrian_dist_m if car.expert.last_pedestrian_ahead else ("RED STOP" if car.expert.last_red_light else "CLEAR")
+		var nav_str: String = "← LEFT" if car.expert.next_nav_cmd < 0 else ("→ RIGHT" if car.expert.next_nav_cmd > 0 else "↑ STRAIGHT")
+		if car.last_decision.size() > 0 and car.autopilot_enabled:
+			var ans: Dictionary = car.last_decision.get("answers", {})
+			var ctrl: Dictionary = car.last_decision.get("controls", {})
+			var st_ch: String = str(ans.get("steering", {}).get("choice", "?"))
+			var pd_ch: String = str(ans.get("pedal", {}).get("choice", "?"))
+			var haz: float = float(ans.get("hazard", {}).get("noul", 0.0)) * 100.0
+			var tgt_kmh: float = float(car.last_decision.get("target_speed_kmh", 0.0))
+			var c_str: float = float(ctrl.get("steer", 0.0))
+			var c_thr: float = float(ctrl.get("throttle", 0.0)) * 100.0
+			var c_brk: float = float(ctrl.get("brake", 0.0)) * 100.0
+			_decision_label.text = "%s (%.1fms) | %s | Lane %.2fm | %s\n%s | %s | Haz %.0f%% | Tgt %.0f | St %+.2f Thr %.0f%% Brk %.0f%%" % [
+				str(car.last_decision.get("model", "fsd_v2")),
+				car.last_latency_ms, nav_str, lane_err_m, ped_tag, st_ch, pd_ch, haz, tgt_kmh, c_str, c_thr, c_brk
+			]
+		else:
+			_decision_label.text = "%s | Nav: %s | Lane L%d (Err %.2fm) | Corridor: %s\nTarget: %.0f km/h | Obs: %.1fm (%s)" % [
+				car.autopilot_status, nav_str, car.expert.lane_idx, lane_err_m, ped_tag,
+				car.expert.last_target_speed_mps * 3.6, car.expert.last_obstacle_dist_m, car.expert.last_obstacle_type
+			]

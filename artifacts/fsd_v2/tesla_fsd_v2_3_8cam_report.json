@@ -1,0 +1,184 @@
+{
+  "model": "tesla_fsd_v2_3_8cam",
+  "elapsed_s": 346.5,
+  "best_epoch": 2,
+  "sim_frames_total": 3800,
+  "sim_nav_dist": {
+    "0": 2771,
+    "-1": 592,
+    "1": 437
+  },
+  "sim_ped_frames": 283,
+  "real_train_frames": 1905,
+  "sim_val": {
+    "loss": 22.0032,
+    "wp_lat_mae_m": 1.9499,
+    "turn_lat_mae_m": 1.9431,
+    "turn_steer_mae": 0.3921,
+    "spd_mae_mps": 2.893,
+    "steer_mae": 0.3929,
+    "haz_acc": 0.871
+  },
+  "real_test_200": {
+    "loss": 6.1991,
+    "n": 200,
+    "steer_mae": 0.1557,
+    "steer_5way_acc": 0.415,
+    "steer_within1_acc": 0.745,
+    "pedal_3way_acc": 0.41,
+    "teacher_hazard_agree": 0.615,
+    "per_domain": {
+      "argoverse2": {
+        "n": 50,
+        "steer_5way_acc": 0.3,
+        "steer_within1_acc": 0.78,
+        "pedal_3way_acc": 0.42,
+        "teacher_hazard_agree": 0.64,
+        "steer_mae": 0.1944
+      },
+      "carla": {
+        "n": 50,
+        "steer_5way_acc": 0.42,
+        "steer_within1_acc": 0.7,
+        "pedal_3way_acc": 0.28,
+        "teacher_hazard_agree": 0.66,
+        "steer_mae": 0.1408
+      },
+      "openscene_nuplan": {
+        "n": 50,
+        "steer_5way_acc": 0.48,
+        "steer_within1_acc": 0.78,
+        "pedal_3way_acc": 0.36,
+        "teacher_hazard_agree": 0.54,
+        "steer_mae": 0.1374
+      },
+      "yaak_l2d": {
+        "n": 50,
+        "steer_5way_acc": 0.46,
+        "steer_within1_acc": 0.72,
+        "pedal_3way_acc": 0.58,
+        "teacher_hazard_agree": 0.62,
+        "steer_mae": 0.1504
+      }
+    }
+  },
+  "onnx": {
+    "fp32_file": "/Users/priteshbhavsar/Personal/Projects/DecisionVisionLLM/artifacts/fsd_v2/tesla_fsd_v2_3_8cam_fp32.onnx",
+    "fp16_file": "/Users/priteshbhavsar/Personal/Projects/DecisionVisionLLM/artifacts/fsd_v2/tesla_fsd_v2_3_8cam_fp16.onnx",
+    "fp16_size_mb": 5.26,
+    "pytorch_onnx_max_diff": 9.537e-06,
+    "cpu_median_ms": 6.0,
+    "cpu_p95_ms": 7.8,
+    "cpu_fps": 166.8
+  },
+  "history": [
+    {
+      "epoch": 1,
+      "lr": 0.000169,
+      "sim_tr_loss": 4.5527,
+      "real_tr_loss": 1.0587,
+      "sim_val": {
+        "loss": 21.8713,
+        "wp_lat_mae_m": 1.9658,
+        "turn_lat_mae_m": 1.9444,
+        "turn_steer_mae": 0.3867,
+        "spd_mae_mps": 2.9249,
+        "steer_mae": 0.387,
+        "haz_acc": 0.8791
+      },
+      "real_val_5way": 0.5833,
+      "real_val_mae": 0.0954,
+      "score": -2.1492
+    },
+    {
+      "epoch": 2,
+      "lr": 0.000139,
+      "sim_tr_loss": 3.7028,
+      "real_tr_loss": 1.0035,
+      "sim_val": {
+        "loss": 22.0032,
+        "wp_lat_mae_m": 1.9499,
+        "turn_lat_mae_m": 1.9431,
+        "turn_steer_mae": 0.3921,
+        "spd_mae_mps": 2.893,
+        "steer_mae": 0.3929,
+        "haz_acc": 0.871
+      },
+      "real_val_5way": 0.6222,
+      "real_val_mae": 0.0978,
+      "score": -2.0943
+    },
+    {
+      "epoch": 3,
+      "lr": 9.8e-05,
+      "sim_tr_loss": 3.2085,
+      "real_tr_loss": 0.9737,
+      "sim_val": {
+        "loss": 22.0838,
+        "wp_lat_mae_m": 1.9441,
+        "turn_lat_mae_m": 1.9417,
+        "turn_steer_mae": 0.3914,
+        "spd_mae_mps": 2.9875,
+        "steer_mae": 0.3895,
+        "haz_acc": 0.8756
+      },
+      "real_val_5way": 0.6056,
+      "real_val_mae": 0.0971,
+      "score": -2.1194
+    },
+    {
+      "epoch": 4,
+      "lr": 5.6e-05,
+      "sim_tr_loss": 2.8724,
+      "real_tr_loss": 0.9593,
+      "sim_val": {
+        "loss": 22.11,
+        "wp_lat_mae_m": 1.9288,
+        "turn_lat_mae_m": 1.9311,
+        "turn_steer_mae": 0.3922,
+        "spd_mae_mps": 2.9917,
+        "steer_mae": 0.3906,
+        "haz_acc": 0.8756
+      },
+      "real_val_5way": 0.5944,
+      "real_val_mae": 0.0963,
+      "score": -2.1071
+    },
+    {
+      "epoch": 5,
+      "lr": 2.6e-05,
+      "sim_tr_loss": 2.5359,
+      "real_tr_loss": 0.9337,
+      "sim_val": {
+        "loss": 22.1315,
+        "wp_lat_mae_m": 1.9624,
+        "turn_lat_mae_m": 1.9568,
+        "turn_steer_mae": 0.3867,
+        "spd_mae_mps": 2.9105,
+        "steer_mae": 0.3838,
+        "haz_acc": 0.8799
+      },
+      "real_val_5way": 0.6,
+      "real_val_mae": 0.0966,
+      "score": -2.1353
+    },
+    {
+      "epoch": 6,
+      "lr": 1.5e-05,
+      "sim_tr_loss": 2.4305,
+      "real_tr_loss": 0.9689,
+      "sim_val": {
+        "loss": 22.0694,
+        "wp_lat_mae_m": 1.9494,
+        "turn_lat_mae_m": 1.9488,
+        "turn_steer_mae": 0.3844,
+        "spd_mae_mps": 2.9471,
+        "steer_mae": 0.3808,
+        "haz_acc": 0.876
+      },
+      "real_val_5way": 0.5833,
+      "real_val_mae": 0.0986,
+      "score": -2.1463
+    }
+  ]
+}

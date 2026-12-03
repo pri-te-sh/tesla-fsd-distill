@@ -129,8 +129,14 @@ var _cli_eval_lane_err_sum: float = 0.0
 var _cli_eval_samples: int = 0
 var _cli_eval_latencies: Array[float] = []
 var _cli_eval_collisions: int = 0
+var _cli_eval_ped_collisions: int = 0
+var _cli_eval_ped_yields: int = 0
+var _cli_eval_lane_dep_samples: int = 0
 var _cli_eval_col_cd: float = 0.0
+var _cli_eval_ped_cd: float = 0.0
 var _cli_eval_min_obs_m: float = 99.0
+var _cli_eval_min_ped_m: float = 99.0
+var _cli_eval_is_expert: bool = false
 var _cli_demo_dir: String = ""
 var _cli_demo_timer: float = 0.0
 var _cli_demo_idx: int = 0
@@ -178,6 +184,124 @@ var _post_teleport_skip: int = 0
 
 var _headlights: Array[SpotLight3D] = []
 
+# --- Animated Amber Turn Signals (Front DRL, Rear Juniper Blades, Fender Repeaters, Side Mirrors) ---
+var turn_signal_dir: int = 0          # -1 = Left, 0 = Off, +1 = Right
+var turn_signal_blink_on: bool = false
+var turn_signal_manual: int = 0       # Manual override via [ (Left) / ] (Right)
+var _blinker_phase: float = 0.0
+var _blinker_left_mat: StandardMaterial3D = null
+var _blinker_right_mat: StandardMaterial3D = null
+var _blinker_left_nodes: Array[MeshInstance3D] = []
+var _blinker_right_nodes: Array[MeshInstance3D] = []
+var _blinker_left_light: OmniLight3D = null
+var _blinker_right_light: OmniLight3D = null
+var _lane_sig_dir: int = 0
+var _lane_sig_hold_t: float = 0.0
+var _steer_sig_accum_t: float = 0.0
+var _prev_expert_lane_idx: int = -1
+
+# --- One-Click / Hotkey FSD Issue Snapshot Reporter ([B] key or HUD Button) ---
+var _bug_dir: String = ""
+var bug_report_count: int = 0
+var bug_report_toast_text: String = ""
+var bug_report_toast_timer: float = 0.0
+var _bug_ring_buf: Array[Dictionary] = []
+var _bug_buf_timer: float = 0.0
+var _bug_post_remaining: int = 0
+var _bug_active_report_id: String = ""
+var _bug_active_reason: String = ""
+var _bug_active_seq_id: int = 0
+var _bug_active_frame_idx: int = 0
+const BUG_RING_MAX_FRAMES: int = 12
+const BUG_POST_FRAMES: int = 8
+
+# --- Self-Healing Auto-Stuck Detection + Expert Teacher Rescue + Continuous Live Feedback Loop ---
+var auto_rescue_enabled: bool = true
+var auto_teacher_rescue_active: bool = false
+var auto_rescue_count: int = 0
+var auto_rescue_reason: String = ""
+var _stuck_clear_t: float = 0.0
+var _stuck_any_t: float = 0.0
+var _off_route_t: float = 0.0
+var _rescue_elapsed_t: float = 0.0
+var _rescue_wedged_t: float = 0.0
+var _rescue_cooldown_t: float = 0.0
+var _bug_recording_rescue: bool = false
+
+var live_feedback_enabled: bool = true
+var live_feedback_frames: int = 0
+var _live_fb_dir: String = ""
+var _live_fb_timer: float = 0.0
+var _live_fb_seq_id: int = 20000
+var _live_fb_frame_idx: int = 0
+var _live_fb_stopped_cnt: int = 0
+var _live_fb_gap: bool = false
+var _live_fb_cruise_t: float = 0.0
+var _live_fb_burst_rem: int = 0
+
+# --- Live AI Mistake Penalty & Improvement Scoring System ---
+var fsd_score: int = 0
+var fsd_improvement_score: int = 0
+var fsd_penalty_score: int = 0
+var mistake_counts: Dictionary = {
+	"pedestrian": 0,
+	"vehicle": 0,
+	"curb": 0,
+	"red_light": 0,
+	"stuck": 0,
+	"off_route": 0,
+}
+var improved_counts: Dictionary = {
+	"pedestrian": 0,
+	"turn": 0,
+	"red_light": 0,
+	"lane": 0,
+}
+var score_event_text: String = ""
+var score_event_color: Color = Color(0.32, 0.92, 0.58)
+var score_event_timer: float = 0.0
+var last_retrain_improvement_pct: float = -1.0
+
+var _pen_ped_cd: float = 0.0
+var _pen_car_cd: float = 0.0
+var _pen_curb_cd: float = 0.0
+var _pen_red_cd: float = 0.0
+var _curb_off_t: float = 0.0
+var _rew_ped_cd: float = 0.0
+var _rew_red_cd: float = 0.0
+var _rew_in_turn: bool = false
+var _rew_turn_had_mistake: bool = false
+var _rew_clean_dist_m: float = 0.0
+var _rew_prev_pos: Vector3 = Vector3.ZERO
+var _bug_active_penalty_w: float = 3.0
+
+# --- Autonomous Reverse / 3-Point Unstuck Maneuver & White Backup Lights ---
+var auto_reverse_active: bool = false
+var _auto_rev_phase: int = 0          # 0=off, 1=reversing, 2=braking_to_stop
+var _auto_rev_elapsed: float = 0.0
+var _auto_rev_dist_m: float = 0.0
+var _auto_rev_start_pos: Vector3 = Vector3.ZERO
+var _auto_rev_steer: float = 0.0      # counter-steer norm (-1..+1)
+var _auto_rev_block_t: float = 0.0
+var _auto_rev_cd: float = 0.0
+var _rev_light_nodes: Array[MeshInstance3D] = []
+var _rev_glow: OmniLight3D = null
+
+# --- Real Persistent Dual Odometer (Training Miles vs. Testing Miles) ---
+const METERS_PER_MILE: float = 1609.344
+var _odo_path: String = ""
+var odo_training_miles: float = 0.0
+var odo_pending_feedback_miles: float = 0.0
+var odo_testing_fsd_miles: float = 0.0
+var odo_testing_expert_miles: float = 0.0
+var odo_manual_miles: float = 0.0
+var odo_trip_miles: float = 0.0
+var odo_training_rounds: int = 0
+var odo_last_trained_reports: int = 0
+var odo_last_trained_fb_frames: int = 0
+var _odo_prev_pos: Vector3 = Vector3.ZERO
+var _odo_save_timer: float = 0.0
+
 
 func _ready() -> void:
 	name = "TeslaModelY"
@@ -193,6 +317,7 @@ func _ready() -> void:
 
 	_build_chassis_and_wheels()
 	_build_headlight_beams()
+	_build_turn_signal_lights()
 	_build_nine_tesla_cameras()
 	_build_viewer_camera()
 	_build_fsd_path_ribbon()
@@ -262,6 +387,185 @@ func _build_headlight_beams() -> void:
 		spot.shadow_enabled = false
 		add_child(spot)
 		_headlights.append(spot)
+
+
+func _build_turn_signal_lights() -> void:
+	## Authentic Tesla Model Y Juniper exterior amber turn signals (front corners, rear wrap-around
+	## blades, fender Autopilot repeater pods, and side mirror accents) on Layer 2 (invisible to FSD cams).
+	_blinker_left_mat = StandardMaterial3D.new()
+	_blinker_left_mat.albedo_color = Color(0.28, 0.14, 0.02)
+	_blinker_left_mat.roughness = 0.22
+	_blinker_left_mat.metallic = 0.15
+	_blinker_left_mat.emission_enabled = true
+	_blinker_left_mat.emission = Color(1.0, 0.54, 0.02)
+	_blinker_left_mat.emission_energy_multiplier = 0.0
+
+	_blinker_right_mat = _blinker_left_mat.duplicate() as StandardMaterial3D
+
+	# In Godot vehicle local coords: +X = Left, -X = Right, +Z = Front, -Z = Rear, +Y = Up
+	for side_dir in [-1, 1]:
+		var sx: float = 1.0 if side_dir < 0 else -1.0
+		var mat: StandardMaterial3D = _blinker_left_mat if side_dir < 0 else _blinker_right_mat
+		var tag: String = "L" if side_dir < 0 else "R"
+
+		var strips: Array[Dictionary] = [
+			# Flush rear Juniper amber LED turn bar tucked cleanly into lower rear taillight housing
+			{"name": "RearTurnBar_" + tag, "pos": Vector3(sx * 0.60, 0.905, -2.315), "rot": Vector3(4.0, -sx * 14.0, 0.0), "size": Vector3(0.28, 0.038, 0.042)},
+			# Front swept amber DRL turn wing flush with front bumper corner
+			{"name": "FrontTurnWing_" + tag, "pos": Vector3(sx * 0.64, 0.618, 2.240), "rot": Vector3(-12.0, sx * 22.0, 0.0), "size": Vector3(0.26, 0.038, 0.045)},
+			# Fender Autopilot repeater amber flasher strip (flush on fender pod)
+			{"name": "FenderRepeaterTurn_" + tag, "pos": Vector3(sx * 0.955, 0.782, 0.96), "rot": Vector3(0.0, 0.0, 0.0), "size": Vector3(0.026, 0.028, 0.145)},
+			# Side mirror outer amber accent
+			{"name": "MirrorTurn_" + tag, "pos": Vector3(sx * 1.06, 1.055, 0.635), "rot": Vector3(0.0, sx * 10.0, 0.0), "size": Vector3(0.075, 0.022, 0.042)},
+		]
+		for sp in strips:
+			var mi := MeshInstance3D.new()
+			mi.name = sp["name"]
+			var bm := BoxMesh.new()
+			bm.size = sp["size"]
+			mi.mesh = bm
+			mi.material_override = mat
+			mi.position = sp["pos"]
+			mi.rotation_degrees = sp["rot"]
+			mi.layers = 2
+			mi.visible = false
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(mi)
+			if side_dir < 0:
+				_blinker_left_nodes.append(mi)
+			else:
+				_blinker_right_nodes.append(mi)
+
+		var glow := OmniLight3D.new()
+		glow.name = "BlinkerGlow_" + tag
+		glow.position = Vector3(sx * 0.88, 0.88, -2.52)
+		glow.light_color = Color(1.0, 0.56, 0.04)
+		glow.light_energy = 0.0
+		glow.omni_range = 3.8
+		glow.shadow_enabled = false
+		add_child(glow)
+		if side_dir < 0:
+			_blinker_left_light = glow
+		else:
+			_blinker_right_light = glow
+
+	# Flush white LED Reverse Backup Lights on rear liftgate (Layer 2, illuminated in [R]!)
+	var rev_mat := StandardMaterial3D.new()
+	rev_mat.albedo_color = Color(0.96, 0.98, 1.0)
+	rev_mat.emission_enabled = true
+	rev_mat.emission = Color(0.94, 0.97, 1.0)
+	rev_mat.emission_energy_multiplier = 7.0
+	for sx in [-1.0, 1.0]:
+		var rm := MeshInstance3D.new()
+		rm.name = "ReverseLight_" + ("L" if sx > 0 else "R")
+		var rbox := BoxMesh.new()
+		rbox.size = Vector3(0.20, 0.030, 0.036)
+		rm.mesh = rbox
+		rm.material_override = rev_mat
+		rm.position = Vector3(sx * 0.42, 0.885, -2.322)
+		rm.layers = 2
+		rm.visible = false
+		rm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(rm)
+		_rev_light_nodes.append(rm)
+	_rev_glow = OmniLight3D.new()
+	_rev_glow.name = "ReverseGlow"
+	_rev_glow.position = Vector3(0.0, 0.86, -2.56)
+	_rev_glow.light_color = Color(0.92, 0.96, 1.0)
+	_rev_glow.light_energy = 0.0
+	_rev_glow.omni_range = 4.5
+	_rev_glow.shadow_enabled = false
+	add_child(_rev_glow)
+
+
+func _update_turn_signals(delta: float) -> void:
+	if _lane_sig_hold_t > 0.0:
+		_lane_sig_hold_t = maxf(0.0, _lane_sig_hold_t - delta)
+		if _lane_sig_hold_t <= 0.0:
+			_lane_sig_dir = 0
+
+	# 1. Explicit pre-turn / mid-block lane change from ManhattanGraph (fires ~20m BEFORE shifting!)
+	var route_lc_dir: int = 0
+	if expert != null:
+		route_lc_dir = expert.active_lane_change_dir
+		if _prev_expert_lane_idx >= 0 and expert.lane_idx != _prev_expert_lane_idx:
+			_lane_sig_dir = 1 if expert.lane_idx > _prev_expert_lane_idx else -1
+			_lane_sig_hold_t = 2.4
+		_prev_expert_lane_idx = expert.lane_idx
+
+	# 2. Predictive lane-change detection from FSD or Expert trajectory ribbon on straight blocks!
+	var nav_c: int = expert.next_nav_cmd if expert != null else 0
+	var pred_shift_dir: int = 0
+	var active_wps: Array[Vector2] = []
+	if autopilot_enabled and not auto_teacher_rescue_active and _ap_predicted_wps.size() >= 5:
+		active_wps = _ap_predicted_wps
+	elif expert != null and expert.last_waypoints_ego.size() >= 5:
+		active_wps = expert.last_waypoints_ego
+
+	if nav_c == 0 and active_wps.size() >= 5 and speed_kmh > 3.5:
+		var avg_mid_lat: float = (active_wps[2].x + active_wps[3].x) * 0.5
+		var far_lat: float = active_wps[4].x
+		if absf(avg_mid_lat) >= 0.72 or absf(far_lat) >= 1.15:
+			pred_shift_dir = 1 if (avg_mid_lat if absf(avg_mid_lat) >= 0.72 else far_lat) > 0.0 else -1
+			_lane_sig_dir = pred_shift_dir
+			_lane_sig_hold_t = maxf(_lane_sig_hold_t, 1.4)
+
+	# 3. Sustained steering / lateral lane move while driving (catches manual & smooth FSD lane switches!)
+	if speed_kmh > 4.0 and absf(current_steer_norm) >= 0.065:
+		_steer_sig_accum_t += delta
+		if _steer_sig_accum_t >= 0.14:
+			_lane_sig_dir = 1 if current_steer_norm > 0.0 else -1
+			_lane_sig_hold_t = maxf(_lane_sig_hold_t, 1.25)
+	elif absf(current_steer_norm) < 0.04:
+		_steer_sig_accum_t = 0.0
+
+	# 4. Priority: Manual ([ / ]) -> Active Turn (nav_cmd) -> Route Lane Change -> Predicted / Steer Shift
+	var desired: int = 0
+	if turn_signal_manual != 0:
+		desired = turn_signal_manual
+	elif nav_c != 0:
+		desired = -1 if nav_c < 0 else 1
+	elif route_lc_dir != 0:
+		desired = route_lc_dir
+	elif pred_shift_dir != 0:
+		desired = pred_shift_dir
+	elif _lane_sig_dir != 0:
+		desired = _lane_sig_dir
+
+	if desired != turn_signal_dir:
+		turn_signal_dir = desired
+		_blinker_phase = 0.0 # Immediately illuminate on activation!
+
+	if turn_signal_dir != 0:
+		_blinker_phase = fmod(_blinker_phase + delta, 0.68)
+		turn_signal_blink_on = _blinker_phase < 0.36
+	else:
+		_blinker_phase = 0.0
+		turn_signal_blink_on = false
+
+	var left_on: bool = (turn_signal_dir < 0) and turn_signal_blink_on
+	var right_on: bool = (turn_signal_dir > 0) and turn_signal_blink_on
+	for n in _blinker_left_nodes:
+		n.visible = left_on
+	for n in _blinker_right_nodes:
+		n.visible = right_on
+	if _blinker_left_mat != null:
+		_blinker_left_mat.albedo_color = Color(1.0, 0.62, 0.06) if left_on else Color(0.24, 0.12, 0.02)
+		_blinker_left_mat.emission_energy_multiplier = 8.2 if left_on else 0.0
+	if _blinker_right_mat != null:
+		_blinker_right_mat.albedo_color = Color(1.0, 0.62, 0.06) if right_on else Color(0.24, 0.12, 0.02)
+		_blinker_right_mat.emission_energy_multiplier = 8.2 if right_on else 0.0
+	if _blinker_left_light != null:
+		_blinker_left_light.light_energy = 2.8 if left_on else 0.0
+	if _blinker_right_light != null:
+		_blinker_right_light.light_energy = 2.8 if right_on else 0.0
+
+	# Update white Reverse Backup Lights whenever in [R]
+	var rev_on: bool = auto_reverse_active or gear_str == "R"
+	for rn in _rev_light_nodes:
+		rn.visible = rev_on
+	if _rev_glow != null:
+		_rev_glow.light_energy = 2.4 if rev_on else 0.0
 
 
 func _build_nine_tesla_cameras() -> void:
@@ -348,8 +652,49 @@ func _setup_recorder_dir() -> void:
 	var proj_dir: String = ProjectSettings.globalize_path("res://")
 	var repo_dir: String = proj_dir.path_join("../..").simplify_path()
 	_rec_dir = repo_dir.path_join("data/godot_sim")
-	_fsd_v2_dir = repo_dir.path_join("data/godot_fsd_8cam")
+	_fsd_v2_dir = repo_dir.path_join("data/godot_fsd_v2_3_midtown")
+	_bug_dir = repo_dir.path_join("data/fsd_bug_reports")
+	_live_fb_dir = repo_dir.path_join("data/fsd_live_feedback")
+	_odo_path = repo_dir.path_join("data/fsd_odometer.json")
+	_load_odometer()
 	_rec_run_id = "nyc_%d" % int(Time.get_unix_time_from_system())
+	# Restore persisted FSD issue report count & live feedback frame count across sessions
+	var idx_path: String = _bug_dir.path_join("reports_index.jsonl")
+	if FileAccess.file_exists(idx_path):
+		var f := FileAccess.open(idx_path, FileAccess.READ)
+		if f != null:
+			var cnt: int = 0
+			while not f.eof_reached():
+				if not f.get_line().strip_edges().is_empty():
+					cnt += 1
+			f.close()
+			bug_report_count = cnt
+	var fb_path: String = _live_fb_dir.path_join("manifest.jsonl")
+	if FileAccess.file_exists(fb_path):
+		var f2 := FileAccess.open(fb_path, FileAccess.READ)
+		if f2 != null:
+			var cnt2: int = 0
+			while not f2.eof_reached():
+				if not f2.get_line().strip_edges().is_empty():
+					cnt2 += 1
+			f2.close()
+			live_feedback_frames = cnt2
+			_live_fb_seq_id = 20000 + cnt2 + 1
+	# Load latest verified Mistake-Fix Improvement % from last retraining audit (if any)
+	var imp_path: String = _bug_dir.path_join("improvement_log.jsonl")
+	if FileAccess.file_exists(imp_path):
+		var f3 := FileAccess.open(imp_path, FileAccess.READ)
+		if f3 != null:
+			var last_line: String = ""
+			while not f3.eof_reached():
+				var ln: String = f3.get_line().strip_edges()
+				if not ln.is_empty():
+					last_line = ln
+			f3.close()
+			if not last_line.is_empty():
+				var parsed: Variant = JSON.parse_string(last_line)
+				if typeof(parsed) == TYPE_DICTIONARY and parsed.has("improvement_score_pct"):
+					last_retrain_improvement_pct = float(parsed["improvement_score_pct"])
 
 
 func _setup_expert_driver() -> void:
@@ -369,7 +714,9 @@ func _setup_rust_fsd_engine() -> void:
 	if engine == null:
 		return
 	var proj_dir: String = ProjectSettings.globalize_path("res://")
-	var model_path: String = proj_dir.path_join("../../artifacts/fsd_v2/tesla_fsd_v2_2_8cam_fp16.onnx").simplify_path()
+	var model_path: String = proj_dir.path_join("../../artifacts/fsd_v2/tesla_fsd_v2_3_8cam_fp16.onnx").simplify_path()
+	if not FileAccess.file_exists(model_path):
+		model_path = proj_dir.path_join("../../artifacts/fsd_v2/tesla_fsd_v2_2_8cam_fp16.onnx").simplify_path()
 	if not FileAccess.file_exists(model_path):
 		model_path = proj_dir.path_join("../../artifacts/fsd_v2/tesla_fsd_v2_1_cotrain_fp16.onnx").simplify_path()
 	if not FileAccess.file_exists(model_path):
@@ -412,7 +759,10 @@ func _update_fsd_path_ribbon(wps_ego: Array[Vector2], hazard_prob: float) -> voi
 	if wps_ego.size() < 2 or (not autopilot_enabled and not expert_enabled):
 		return
 
-	if hazard_prob >= 0.55:
+	if auto_teacher_rescue_active:
+		_fsd_ribbon_mat.albedo_color = Color(0.16, 0.96, 0.56, 0.82)
+		_fsd_ribbon_mat.emission = Color(0.14, 0.92, 0.52)
+	elif hazard_prob >= 0.55:
 		_fsd_ribbon_mat.albedo_color = Color(1.0, 0.32, 0.18, 0.78)
 		_fsd_ribbon_mat.emission = Color(1.0, 0.28, 0.14)
 	elif expert_enabled:
@@ -464,7 +814,7 @@ func _parse_cli_automation_args() -> void:
 				recording_enabled = true
 				autopilot_status = "STUDENT DAgger R2 COLLECT"
 				var proj_d: String = ProjectSettings.globalize_path("res://")
-				_fsd_v2_dir = proj_d.path_join("../../data/godot_fsd_v2_r2").simplify_path()
+				_fsd_v2_dir = proj_d.path_join("../../data/godot_fsd_v2_3_r2").simplify_path()
 				DirAccess.make_dir_recursive_absolute(_fsd_v2_dir.path_join("frames"))
 				print("[FSD-DAGGER-R2] Student-in-the-loop DAgger target=%d -> %s" % [_cli_collect_target, _fsd_v2_dir])
 		elif arg.begins_with("--eval-fsd="):
@@ -476,6 +826,22 @@ func _parse_cli_automation_args() -> void:
 				autopilot_status = "FSD v2 CLOSED-LOOP EVAL"
 				_ap_timer = 0.20
 				print("[FSD-EVAL] Starting closed-loop autonomous evaluation for %.1fs" % _cli_eval_duration_s)
+		elif arg.begins_with("--dest="):
+			var poi_id: String = arg.split("=")[1]
+			if expert != null and world_ref != null and world_ref.get("graph") != null:
+				var g: ManhattanGraph = world_ref.get("graph")
+				var poi: Dictionary = g.get_poi_by_id(poi_id)
+				if not poi.is_empty():
+					expert.set_destination_node(int(poi["node_id"]), str(poi["name"]))
+					print("[FSD-EVAL] Destination set -> %s (turns=%d)" % [str(poi["name"]), expert.nav_turns.size()])
+		elif arg.begins_with("--eval-expert="):
+			_cli_eval_duration_s = float(arg.split("=")[1])
+			if _cli_eval_duration_s > 0.0:
+				_cli_eval_is_expert = true
+				_cli_eval_prev_pos = global_position
+				expert_enabled = true
+				autopilot_status = "EXPERT TEACHER EVAL"
+				print("[EXPERT-EVAL] Starting Expert Teacher verification for %.1fs" % _cli_eval_duration_s)
 		elif arg.begins_with("--record-demo-dir="):
 			_cli_demo_dir = arg.split("=")[1]
 			if not _cli_demo_dir.is_empty():
@@ -528,6 +894,14 @@ func _input(event: InputEvent) -> void:
 				expert.forced_nav_cmd = 99
 		elif k.keycode == KEY_K:
 			toggle_recording()
+		elif k.keycode == KEY_B:
+			report_fsd_issue("")
+		elif k.keycode == KEY_G:
+			toggle_live_feedback_loop()
+		elif k.keycode == KEY_BRACKETLEFT:
+			turn_signal_manual = 0 if turn_signal_manual == -1 else -1
+		elif k.keycode == KEY_BRACKETRIGHT:
+			turn_signal_manual = 0 if turn_signal_manual == 1 else 1
 		elif k.keycode == KEY_V:
 			live_cameras_enabled = not live_cameras_enabled
 
@@ -547,6 +921,46 @@ func reset_vehicle() -> void:
 
 func flip_upright_in_place() -> void:
 	_pending_upright_inplace = true
+	sleeping = false
+	steering = 0.0
+	engine_force = 0.0
+	brake = 0.0
+	_imu_ready = false
+
+
+func teleport_to_graph_node(node_id: int) -> void:
+	## Relocate the Tesla cleanly onto a legal outgoing Manhattan street at `node_id` (Shift+Click on Map)!
+	if world_ref == null or world_ref.get("graph") == null:
+		return
+	var g: ManhattanGraph = world_ref.get("graph")
+	if not g.loaded or node_id < 0 or node_id >= g.nodes.size():
+		return
+	var chosen_edge_idx: int = -1
+	var chosen_to: int = -1
+	for nb in g.adj[node_id]:
+		if bool(nb["legal"]):
+			chosen_edge_idx = int(nb["edge_idx"])
+			chosen_to = int(nb["to"])
+			break
+	if chosen_edge_idx < 0 and not g.adj[node_id].is_empty():
+		chosen_edge_idx = int(g.adj[node_id][0]["edge_idx"])
+		chosen_to = int(g.adj[node_id][0]["to"])
+	if chosen_edge_idx < 0:
+		return
+	var ed: Dictionary = g.edges[chosen_edge_idx]
+	var p0: Vector3 = g.nodes[node_id]["pos"]
+	var p1: Vector3 = g.nodes[chosen_to]["pos"]
+	var d: Vector3 = p1 - p0
+	d.y = 0.0
+	var seg_l: float = maxf(d.length(), 1.0)
+	d = d / seg_l
+	var r := Vector3(-d.z, 0.0, d.x)
+	var off: float = g._lane_offset_for_edge(ed, 0)
+	var spawn_pos: Vector3 = p0 + d * minf(14.0, seg_l * 0.35) + r * off
+	spawn_pos.y = 0.48
+	_pending_teleport_xform = Transform3D(Basis(Vector3.UP, atan2(d.x, d.z)), spawn_pos)
+	_pending_custom_teleport = true
+	_ap_reset_hidden = true
 	sleeping = false
 	steering = 0.0
 	engine_force = 0.0
@@ -670,6 +1084,10 @@ func _physics_process(delta: float) -> void:
 	if (autopilot_enabled or expert_enabled) and (manual_accel > 0.0 or manual_rev > 0.0 or manual_left > 0.0 or manual_right > 0.0 or manual_brake > 0.0):
 		autopilot_enabled = false
 		expert_enabled = false
+		auto_reverse_active = false
+		_auto_rev_phase = 0
+		if auto_teacher_rescue_active:
+			_finish_auto_teacher_rescue("Manual override")
 		autopilot_status = "MANUAL (OVERRIDE)"
 
 	var target_steer_godot: float = 0.0
@@ -719,10 +1137,37 @@ func _physics_process(delta: float) -> void:
 				_post_teleport_skip = 3
 				print("[FSD-DAGGER-R2] Resetting student to fresh Manhattan block (seq=%d, err=%.1fm)" % [_cli_collect_seq_id, r2_err])
 
-	if expert_enabled and not _last_expert_info.is_empty():
-		target_steer_godot = clampf(-float(_last_expert_info["act_steer"]), -1.0, 1.0) * max_steer_rad
-		throttle_val = clampf(float(_last_expert_info["act_throttle"]), 0.0, 1.0)
-		brake_val = clampf(float(_last_expert_info["act_brake"]), 0.0, 1.0)
+	if autopilot_enabled and _cli_collect_target <= 0 and _cli_eval_duration_s <= 0.0 and not _last_expert_info.is_empty():
+		_step_auto_rescue_watchdog(delta)
+		_step_mistake_scorer(delta)
+	elif not autopilot_enabled and auto_teacher_rescue_active:
+		_finish_auto_teacher_rescue("FSD disengaged")
+
+	if (autopilot_enabled or expert_enabled or auto_teacher_rescue_active) and _cli_collect_target <= 0 and not _last_expert_info.is_empty():
+		_step_autonomous_reverse(delta)
+	elif auto_reverse_active:
+		auto_reverse_active = false
+		_auto_rev_phase = 0
+
+	_step_odometer(delta)
+
+	if auto_reverse_active:
+		target_steer_godot = clampf(-_auto_rev_steer, -1.0, 1.0) * max_steer_rad
+		if _auto_rev_phase == 1:
+			throttle_val = 0.0
+			brake_val = 0.0
+			reverse_val = 0.68 if speed_kmh < 9.5 else 0.0
+		else:
+			throttle_val = 0.0
+			reverse_val = 0.0
+			brake_val = 0.85
+	elif (expert_enabled or auto_teacher_rescue_active) and not _last_expert_info.is_empty():
+		var st_key: String = "clean_steer" if auto_teacher_rescue_active else "act_steer"
+		var th_key: String = "clean_throttle" if auto_teacher_rescue_active else "act_throttle"
+		var br_key: String = "clean_brake" if auto_teacher_rescue_active else "act_brake"
+		target_steer_godot = clampf(-float(_last_expert_info[st_key]), -1.0, 1.0) * max_steer_rad
+		throttle_val = clampf(float(_last_expert_info[th_key]), 0.0, 1.0)
+		brake_val = clampf(float(_last_expert_info[br_key]), 0.0, 1.0)
 	elif autopilot_enabled:
 		target_steer_godot = clampf(-_ap_steer_cmd, -1.0, 1.0) * max_steer_rad
 		throttle_val = clampf(_ap_throttle_cmd, 0.0, 1.0)
@@ -740,11 +1185,22 @@ func _physics_process(delta: float) -> void:
 			else:
 				reverse_val = 1.0
 
-	# Smooth progressive EV throttle, brake, and steering actuators (eliminates jerky binary keyboard jolts!)
-	steering = move_toward(steering, target_steer_godot, delta * 2.4)
+	# Smooth Chill-Mode EV throttle, brake, and steering actuators (eliminates jerky ON/OFF surges!)
+	var thr_rate: float = 1.9 if (autopilot_enabled or expert_enabled) else 3.8
+	var brk_rate: float = 3.4 if (autopilot_enabled or expert_enabled) else 5.5
+	var str_rate: float = 2.0 if (autopilot_enabled or expert_enabled) else 2.5
+	steering = move_toward(steering, target_steer_godot, delta * str_rate)
 	current_steer_norm = clampf(-steering / max_steer_rad, -1.0, 1.0)
-	current_throttle = move_toward(current_throttle, throttle_val, delta * 4.2)
-	current_brake = move_toward(current_brake, brake_val, delta * 6.0)
+	current_throttle = move_toward(current_throttle, throttle_val, delta * thr_rate)
+	current_brake = move_toward(current_brake, brake_val, delta * brk_rate)
+
+	# Show [R] in cluster whenever reversing manually or autonomously!
+	if auto_reverse_active or reverse_val > 0.05 or forward_speed_mps < -0.25:
+		gear_str = "R"
+	elif speed_kmh < 0.3 and current_throttle < 0.02 and not autopilot_enabled and not expert_enabled:
+		gear_str = "P"
+	else:
+		gear_str = "D"
 
 	# Read 4-wheel grip for real ABS modulation & HUD wheel traction readout
 	var min_grip: float = 1.0
@@ -760,16 +1216,16 @@ func _physics_process(delta: float) -> void:
 	# Dual-motor EV drive + smooth progressive regenerative braking
 	regen_power_kw = 0.0
 	drive_power_kw = 0.0
-	if current_brake > 0.06 and current_brake >= current_throttle:
+	if current_brake > 0.04 and current_brake >= current_throttle:
 		engine_force = 0.0
-		brake = current_brake * max_brake_force * abs_mod
+		brake = move_toward(brake, current_brake * max_brake_force * abs_mod, delta * 900.0)
 		regen_power_kw = clampf(current_brake * absf(forward_speed_mps) * 2.8, 0.0, 75.0)
 	elif reverse_val > 0.01:
 		sleeping = false
 		brake = 0.0
 		engine_force = -reverse_val * max_reverse_force if speed_kmh < 32.0 else 0.0
 		drive_power_kw = clampf(absf(engine_force * forward_speed_mps) / 1000.0, 0.0, 80.0)
-	elif current_throttle > 0.02:
+	elif current_throttle > 0.005:
 		sleeping = false
 		brake = 0.0
 		if speed_kmh < max_speed_kmh:
@@ -781,8 +1237,10 @@ func _physics_process(delta: float) -> void:
 	else:
 		engine_force = 0.0
 		if speed_kmh > 1.5:
-			brake = move_toward(brake, regen_brake_force, delta * 90.0)
-			regen_power_kw = clampf(absf(forward_speed_mps) * 2.4, 0.0, 65.0)
+			# Gentle coast-regen (never slams brakes when cruise eases off throttle!)
+			var coast_regen: float = regen_brake_force * (0.28 if (autopilot_enabled or expert_enabled) else 0.85)
+			brake = move_toward(brake, coast_regen, delta * 45.0)
+			regen_power_kw = clampf(absf(forward_speed_mps) * 1.2, 0.0, 45.0)
 		else:
 			brake = 18.0
 
@@ -811,49 +1269,90 @@ func _update_imu_physics(delta: float, local_vel: Vector3) -> void:
 	var world_accel: Vector3 = (linear_velocity - _prev_world_vel) * inv_dt
 	_prev_world_vel = linear_velocity
 
+	# Stationary lock: eliminate Godot VehicleBody3D parked suspension micro-vibration & flicker!
+	var is_parked: bool = (
+		speed_kmh < 0.45
+		and linear_velocity.length() < 0.14
+		and angular_velocity.length() < 0.025
+		and current_throttle < 0.01
+		and not auto_reverse_active
+	)
+	if is_parked:
+		var zero_t: float = 1.0 - exp(-14.0 * delta)
+		accel_long_mps2 = lerpf(accel_long_mps2, 0.0, zero_t)
+		accel_lat_mps2 = lerpf(accel_lat_mps2, 0.0, zero_t)
+		if absf(accel_long_mps2) < 0.02: accel_long_mps2 = 0.0
+		if absf(accel_lat_mps2) < 0.02: accel_lat_mps2 = 0.0
+		_prev_accel_long = accel_long_mps2
+		_prev_accel_lat = accel_lat_mps2
+		g_long = 0.0
+		g_lat = 0.0
+		g_vert = 1.0
+		g_total = 0.0
+		jerk_long = 0.0
+		jerk_lat = 0.0
+		jerk_total = 0.0
+		forward_momentum = 0.0
+		lateral_momentum = 0.0
+		yaw_rate_deg = 0.0
+		slip_angle_deg = 0.0
+		body_pitch_deg = 0.0
+		body_roll_deg = 0.0
+		decel_mps2 = 0.0
+		est_stop_dist_m = 0.0
+		if Engine.get_physics_frames() % 4 == 0:
+			g_history.append(Vector2.ZERO)
+			if g_history.size() > 36:
+				g_history.pop_front()
+		return
+
 	# Project world acceleration (includes both linear + centripetal cornering accel!) into vehicle body frame
 	var local_accel: Vector3 = global_transform.basis.inverse() * world_accel
-	# Low-pass filter (10 Hz) like a real automotive MEMS IMU
-	var alpha: float = clampf(delta * 10.0, 0.0, 1.0)
-	accel_long_mps2 = lerpf(accel_long_mps2, clampf(local_accel.z, -24.0, 24.0), alpha)
+	# Smooth automotive MEMS IMU low-pass filter (~4.5 Hz) removes physics solver spikes while keeping real G-loads crisp
+	var alpha: float = 1.0 - exp(-4.8 * delta)
+	accel_long_mps2 = lerpf(accel_long_mps2, clampf(local_accel.z, -18.0, 18.0), alpha)
 	# Positive g_lat = rightward load during a left turn (SAE convention)
-	accel_lat_mps2 = lerpf(accel_lat_mps2, clampf(-local_accel.x, -24.0, 24.0), alpha)
-	var vert_a: float = clampf(local_accel.y, -24.0, 24.0)
+	accel_lat_mps2 = lerpf(accel_lat_mps2, clampf(-local_accel.x, -18.0, 18.0), alpha)
+	var vert_a: float = clampf(local_accel.y, -18.0, 18.0)
 
 	g_long = accel_long_mps2 / GRAVITY
 	g_lat = accel_lat_mps2 / GRAVITY
+	if absf(g_long) < 0.006: g_long = 0.0
+	if absf(g_lat) < 0.006: g_lat = 0.0
 	g_vert = lerpf(g_vert, 1.0 + vert_a / GRAVITY, alpha)
 	g_total = sqrt(g_long * g_long + g_lat * g_lat)
-	if g_total > peak_g_total and g_total < 2.5:
+	if g_total > peak_g_total and g_total < 2.2:
 		peak_g_total = g_total
 
-	# Real Jerk (derivative of acceleration, m/s^3) — key FSD ride-comfort metric
+	# Smooth Jerk (derivative of filtered acceleration, m/s^3)
 	var raw_j_long: float = (accel_long_mps2 - _prev_accel_long) * inv_dt
 	var raw_j_lat: float = (accel_lat_mps2 - _prev_accel_lat) * inv_dt
 	_prev_accel_long = accel_long_mps2
 	_prev_accel_lat = accel_lat_mps2
 
-	var j_alpha: float = clampf(delta * 6.0, 0.0, 1.0)
-	jerk_long = lerpf(jerk_long, clampf(raw_j_long, -30.0, 30.0), j_alpha)
-	jerk_lat = lerpf(jerk_lat, clampf(raw_j_lat, -30.0, 30.0), j_alpha)
+	var j_alpha: float = 1.0 - exp(-3.2 * delta)
+	jerk_long = lerpf(jerk_long, clampf(raw_j_long, -20.0, 20.0), j_alpha)
+	jerk_lat = lerpf(jerk_lat, clampf(raw_j_lat, -20.0, 20.0), j_alpha)
+	if absf(jerk_long) < 0.05: jerk_long = 0.0
+	if absf(jerk_lat) < 0.05: jerk_lat = 0.0
 	jerk_total = sqrt(jerk_long * jerk_long + jerk_lat * jerk_lat)
 
 	# Momentum, yaw, slip angle, body roll/pitch, braking deceleration & stopping distance
-	forward_momentum = mass * local_vel.z
-	lateral_momentum = mass * local_vel.x
-	yaw_rate_deg = rad_to_deg(angular_velocity.y)
+	var mom_a: float = 1.0 - exp(-8.0 * delta)
+	forward_momentum = lerpf(forward_momentum, mass * local_vel.z, mom_a)
+	lateral_momentum = lerpf(lateral_momentum, mass * local_vel.x, mom_a)
+	yaw_rate_deg = lerpf(yaw_rate_deg, rad_to_deg(angular_velocity.y), mom_a)
 	slip_angle_deg = rad_to_deg(atan2(local_vel.x, maxf(absf(local_vel.z), 1.0))) if speed_kmh > 4.0 else 0.0
 
-	var local_up: Vector3 = global_transform.basis.y
 	var local_fwd: Vector3 = global_transform.basis.z
 	var local_right: Vector3 = global_transform.basis.x
-	body_pitch_deg = rad_to_deg(asin(clampf(local_fwd.y, -1.0, 1.0)))
-	body_roll_deg = rad_to_deg(asin(clampf(local_right.y, -1.0, 1.0)))
+	body_pitch_deg = lerpf(body_pitch_deg, rad_to_deg(asin(clampf(local_fwd.y, -1.0, 1.0))), mom_a)
+	body_roll_deg = lerpf(body_roll_deg, rad_to_deg(asin(clampf(local_right.y, -1.0, 1.0))), mom_a)
 
 	decel_mps2 = maxf(0.0, -accel_long_mps2)
 	var v_abs: float = absf(forward_speed_mps)
 	var ref_decel: float = maxf(decel_mps2, 6.8) # actual braking decel or 0.7G emergency reference
-	est_stop_dist_m = (v_abs * v_abs) / (2.0 * ref_decel)
+	est_stop_dist_m = (v_abs * v_abs) / (2.0 * ref_decel) if v_abs > 0.25 else 0.0
 
 	# Keep GG-diagram trail (~35 points, sampled every 2 physics ticks)
 	if Engine.get_physics_frames() % 2 == 0:
@@ -866,7 +1365,7 @@ func _process(delta: float) -> void:
 	# 1. Sync-update ALL 4 FSD cameras on the EXACT SAME FRAME when FSD/Expert/Recorder is active!
 	#    (Eliminates 150 ms cross-camera motion desync; non-FSD HUD cameras stay staggered.)
 	var interp_xf: Transform3D = get_global_transform_interpolated()
-	if autopilot_enabled or expert_enabled or recording_enabled:
+	if autopilot_enabled or expert_enabled or recording_enabled or _bug_post_remaining > 0:
 		for cname in FSD_CAMERAS:
 			var mount: Marker3D = cam_mounts[cname]
 			var cam: Camera3D = cam_cameras[cname]
@@ -886,14 +1385,21 @@ func _process(delta: float) -> void:
 			cam_cameras[cname].global_transform = interp_xf * cam_mounts[cname].transform
 			cam_viewports[cname].render_target_update_mode = SubViewport.UPDATE_ONCE
 
-	# 2. Update viewer camera & glowing 3D FSD trajectory ribbon
+	# 2. Update viewer camera, exterior turn signals, & glowing 3D FSD trajectory ribbon
 	_update_viewer_camera(delta)
-	if autopilot_enabled and not _ap_predicted_wps.is_empty():
+	_update_turn_signals(delta)
+	if auto_teacher_rescue_active and expert != null:
+		_update_fsd_path_ribbon(expert.last_waypoints_ego, 0.0)
+	elif autopilot_enabled and not _ap_predicted_wps.is_empty():
 		_update_fsd_path_ribbon(_ap_predicted_wps, _ap_hazard_prob)
 	elif expert_enabled and expert != null:
 		_update_fsd_path_ribbon(expert.last_waypoints_ego, 1.0 if expert.last_hazard else 0.0)
 	else:
 		_update_fsd_path_ribbon([], 0.0)
+
+	# 2b. Rolling 5 Hz pre-trigger buffer, Teacher-rescue clip writer, & continuous live feedback loop!
+	_step_bug_report_buffer(delta)
+	_step_live_feedback_collector(delta)
 
 	# 3. Run Autopilot FSD v2 (Native Zero-Copy Rust GDExtension @ 20 Hz, or HTTP bridge fallback @ 15 Hz)
 	if autopilot_enabled:
@@ -1265,7 +1771,7 @@ func _record_fsd_v2_snapshot() -> void:
 	recorded_frames += 1
 	var fid: String = "%s_s%02d_f%05d" % [_rec_run_id, _cli_collect_seq_id, recorded_frames]
 	var cam_rel_paths: Dictionary = {}
-	var rel_root: String = "data/godot_fsd_v2_r2" if _cli_dagger_r2 else "data/godot_fsd_8cam"
+	var rel_root: String = "data/godot_fsd_v2_3_r2" if _cli_dagger_r2 else "data/godot_fsd_v2_3_midtown"
 
 	for cname in FSD_CAMERAS:
 		var vp: SubViewport = cam_viewports[cname]
@@ -1294,6 +1800,10 @@ func _record_fsd_v2_snapshot() -> void:
 		"target_speed_mps": snappedf(float(_last_expert_info["target_speed_mps"]), 0.01),
 		"hazard": bool(_last_expert_info["hazard"]),
 		"red_light": bool(_last_expert_info["red_light"]),
+		"pedestrian_ahead": bool(_last_expert_info.get("pedestrian_ahead", false)),
+		"pedestrian_dist_m": snappedf(float(_last_expert_info.get("pedestrian_dist_m", 99.0)), 0.1),
+		"obstacle_type": str(_last_expert_info.get("obstacle_type", "none")),
+		"lane_idx": int(_last_expert_info.get("lane_idx", 0)),
 		"clean_steer": snappedf(float(_last_expert_info["clean_steer"]), 0.001),
 		"clean_throttle": snappedf(float(_last_expert_info["clean_throttle"]), 0.001),
 		"clean_brake": snappedf(float(_last_expert_info["clean_brake"]), 0.001),
@@ -1325,6 +1835,8 @@ func _step_closed_loop_eval(delta: float) -> void:
 	_cli_eval_elapsed_s += delta
 	if _cli_eval_col_cd > 0.0:
 		_cli_eval_col_cd -= delta
+	if _cli_eval_ped_cd > 0.0:
+		_cli_eval_ped_cd -= delta
 
 	var step_d: float = global_position.distance_to(_cli_eval_prev_pos)
 	if step_d < 5.0:
@@ -1335,18 +1847,30 @@ func _step_closed_loop_eval(delta: float) -> void:
 		var lane_err: float = expert.compute_lane_error_m()
 		_cli_eval_lane_err_sum += lane_err
 		_cli_eval_samples += 1
+		if lane_err > 0.95:
+			_cli_eval_lane_dep_samples += 1
 		_cli_eval_min_obs_m = minf(_cli_eval_min_obs_m, expert.last_obstacle_dist_m)
-		if expert.last_obstacle_dist_m < 0.85 and speed_kmh > 4.0 and _cli_eval_col_cd <= 0.0:
+		_cli_eval_min_ped_m = minf(_cli_eval_min_ped_m, expert.last_pedestrian_dist_m)
+		if expert.last_pedestrian_ahead and speed_kmh < 8.0 and _cli_eval_ped_cd <= 0.0:
+			_cli_eval_ped_yields += 1
+			_cli_eval_ped_cd = 3.0
+		if expert.last_pedestrian_dist_m < 1.0 and speed_kmh > 3.0 and _cli_eval_col_cd <= 0.0:
+			_cli_eval_ped_collisions += 1
 			_cli_eval_collisions += 1
 			_cli_eval_col_cd = 2.0
-		if _cli_eval_samples % 300 == 1:
-			print("[FSD-EVAL t=%.1fs] pos=(%.1f,%.1f) spd=%.1fkm/h err=%.2fm obs=%.1fm red=%s nav=%d" % [
-				_cli_eval_elapsed_s, global_position.x, global_position.z, speed_kmh,
-				lane_err, expert.last_obstacle_dist_m, str(expert.last_red_light), expert.next_nav_cmd
+		elif expert.last_obstacle_dist_m < 0.85 and speed_kmh > 4.0 and _cli_eval_col_cd <= 0.0:
+			_cli_eval_collisions += 1
+			_cli_eval_col_cd = 2.0
+		if _cli_eval_samples % 150 == 1:
+			print("[FSD-EVAL t=%.1fs] pos=(%.1f,%.1f) spd=%.1fkm/h st=%.2f err=%.2fm obs=%.1fm(%s) ped=%.1fm nav=%d | %s" % [
+				_cli_eval_elapsed_s, global_position.x, global_position.z, speed_kmh, current_steer_norm,
+				lane_err, expert.last_obstacle_dist_m, expert.last_obstacle_type,
+				expert.last_pedestrian_dist_m, expert.next_nav_cmd, expert.next_turn_text
 			])
 
 	if _cli_eval_elapsed_s >= _cli_eval_duration_s:
 		var mean_lane_err: float = _cli_eval_lane_err_sum / maxf(1.0, float(_cli_eval_samples))
+		var lane_dep_pct: float = 100.0 * float(_cli_eval_lane_dep_samples) / maxf(1.0, float(_cli_eval_samples))
 		var mean_lat_ms: float = 0.0
 		for lv in _cli_eval_latencies:
 			mean_lat_ms += lv
@@ -1358,20 +1882,809 @@ func _step_closed_loop_eval(delta: float) -> void:
 			"distance_driven_m": snappedf(_cli_eval_dist_m, 0.1),
 			"avg_speed_kmh": snappedf((_cli_eval_dist_m / maxf(_cli_eval_elapsed_s, 0.1)) * 3.6, 0.1),
 			"mean_lane_error_m": snappedf(mean_lane_err, 0.01),
+			"lane_departure_pct": snappedf(lane_dep_pct, 0.1),
 			"min_obstacle_clearance_m": snappedf(_cli_eval_min_obs_m, 0.01),
+			"min_pedestrian_clearance_m": snappedf(_cli_eval_min_ped_m, 0.01),
+			"pedestrian_yield_events": _cli_eval_ped_yields,
+			"pedestrian_collisions": _cli_eval_ped_collisions,
 			"collisions": _cli_eval_collisions,
 			"mean_bridge_latency_ms": snappedf(mean_lat_ms, 0.01),
 			"inference_calls": _cli_eval_latencies.size(),
-			"runtime": "rust-gdextension" if use_rust_native_fsd else "python-http",
-			"model": str(last_decision.get("model", "unknown")),
+			"runtime": "expert-teacher" if _cli_eval_is_expert else ("rust-gdextension" if use_rust_native_fsd else "python-http"),
+			"model": "expert_teacher_v2" if _cli_eval_is_expert else str(last_decision.get("model", "unknown")),
 		}
 		var proj_dir: String = ProjectSettings.globalize_path("res://")
 		var out_dir: String = proj_dir.path_join("../../artifacts/fsd_v2").simplify_path()
 		DirAccess.make_dir_recursive_absolute(out_dir)
-		var out_path: String = out_dir.path_join("closed_loop_eval.json")
+		var fname: String = "expert_teacher_eval.json" if _cli_eval_is_expert else "closed_loop_eval.json"
+		var out_path: String = out_dir.path_join(fname)
 		var f := FileAccess.open(out_path, FileAccess.WRITE)
 		if f != null:
 			f.store_string(JSON.stringify(report, "  ") + "\n")
 			f.close()
 		print("[FSD-EVAL] DONE: %s" % JSON.stringify(report))
 		get_tree().quit(0)
+
+
+func _capture_bug_frame_sample() -> Dictionary:
+	if _last_expert_info.is_empty():
+		return {}
+	var cam_imgs: Dictionary = {}
+	for cname in FSD_CAMERAS:
+		var vp: SubViewport = cam_viewports[cname]
+		var img: Image = vp.get_texture().get_image()
+		if img == null or img.is_empty():
+			return {}
+		cam_imgs[cname] = img.duplicate()
+
+	var wps_arr: Array = []
+	for wp in _last_expert_info.get("waypoints", []):
+		wps_arr.append([snappedf(wp.x, 0.01), snappedf(wp.y, 0.01)])
+
+	return {
+		"cam_imgs": cam_imgs,
+		"speed_kmh": snappedf(speed_kmh, 0.1),
+		"prev_steer": snappedf(current_steer_norm, 0.001),
+		"yaw_rate_dps": snappedf(yaw_rate_deg, 0.1),
+		"nav_cmd": int(_last_expert_info.get("nav_cmd", 0)),
+		"waypoints": wps_arr,
+		"target_speed_mps": snappedf(float(_last_expert_info.get("target_speed_mps", 0.0)), 0.01),
+		"hazard": bool(_last_expert_info.get("hazard", false)),
+		"red_light": bool(_last_expert_info.get("red_light", false)),
+		"pedestrian_ahead": bool(_last_expert_info.get("pedestrian_ahead", false)),
+		"pedestrian_dist_m": snappedf(float(_last_expert_info.get("pedestrian_dist_m", 99.0)), 0.1),
+		"obstacle_type": str(_last_expert_info.get("obstacle_type", "none")),
+		"lane_idx": int(_last_expert_info.get("lane_idx", 0)),
+		"clean_steer": snappedf(float(_last_expert_info.get("clean_steer", 0.0)), 0.001),
+		"clean_throttle": snappedf(float(_last_expert_info.get("clean_throttle", 0.0)), 0.001),
+		"clean_brake": snappedf(float(_last_expert_info.get("clean_brake", 0.0)), 0.001),
+		"lane_error_m": snappedf(float(_last_expert_info.get("lane_error_m", 0.0)), 0.01),
+		"is_perturbing": false,
+		"lighting": str(world_ref.call("get_lighting_name")) if world_ref != null else "day",
+		"fsd_pred": {
+			"active": autopilot_enabled,
+			"model": str(last_decision.get("model", "none")),
+			"steer": snappedf(_ap_steer_cmd, 0.001),
+			"throttle": snappedf(_ap_throttle_cmd, 0.001),
+			"brake": snappedf(_ap_brake_cmd, 0.001),
+			"hazard_prob": snappedf(_ap_hazard_prob, 0.001),
+			"target_speed_kmh": snappedf(float(last_decision.get("target_speed_kmh", 0.0)), 0.1),
+		},
+	}
+
+
+func _write_bug_frame_to_disk(sample: Dictionary, report_id: String, reason: String, seq_id: int, frame_idx: int) -> void:
+	var fid: String = "%s_f%02d" % [report_id, frame_idx]
+	var cam_rel_paths: Dictionary = {}
+	var cam_imgs: Dictionary = sample["cam_imgs"]
+	for cname in FSD_CAMERAS:
+		var img: Image = cam_imgs[cname]
+		var abs_path: String = _bug_dir.path_join("frames/%s_%s.jpg" % [fid, cname])
+		img.save_jpg(abs_path, 0.90)
+		cam_rel_paths[cname] = "data/fsd_bug_reports/frames/%s_%s.jpg" % [fid, cname]
+
+	var rec := {
+		"id": fid,
+		"report_id": report_id,
+		"bug_reason": reason,
+		"mistake_type": reason,
+		"penalty_weight": snappedf(_bug_active_penalty_w, 0.1),
+		"is_bug_report": true,
+		"seq_id": seq_id,
+		"frame": frame_idx,
+		"cameras": cam_rel_paths,
+		"speed_kmh": sample["speed_kmh"],
+		"prev_steer": sample["prev_steer"],
+		"yaw_rate_dps": sample["yaw_rate_dps"],
+		"nav_cmd": sample["nav_cmd"],
+		"waypoints": sample["waypoints"],
+		"target_speed_mps": sample["target_speed_mps"],
+		"hazard": sample["hazard"],
+		"red_light": sample["red_light"],
+		"pedestrian_ahead": sample["pedestrian_ahead"],
+		"pedestrian_dist_m": sample["pedestrian_dist_m"],
+		"obstacle_type": sample["obstacle_type"],
+		"lane_idx": sample["lane_idx"],
+		"clean_steer": sample["clean_steer"],
+		"clean_throttle": sample["clean_throttle"],
+		"clean_brake": sample["clean_brake"],
+		"lane_error_m": sample["lane_error_m"],
+		"is_perturbing": false,
+		"lighting": sample["lighting"],
+		"fsd_pred": sample["fsd_pred"],
+	}
+	var manifest_path: String = _bug_dir.path_join("manifest.jsonl")
+	var f := FileAccess.open(manifest_path, FileAccess.READ_WRITE)
+	if f == null:
+		f = FileAccess.open(manifest_path, FileAccess.WRITE)
+	if f != null:
+		f.seek_end()
+		f.store_line(JSON.stringify(rec))
+		f.close()
+
+
+func _step_bug_report_buffer(delta: float) -> void:
+	if bug_report_toast_timer > 0.0:
+		bug_report_toast_timer = maxf(0.0, bug_report_toast_timer - delta)
+	# Skip ring buffer overhead during headless/automated bulk dataset collection
+	if _cli_collect_target > 0 or _cli_eval_duration_s > 0.0:
+		return
+	if Engine.get_process_frames() < 10:
+		return
+	_bug_buf_timer += delta
+	if _bug_buf_timer < 0.20:
+		return
+	_bug_buf_timer = 0.0
+
+	# Capture synced 8-cam frames continuously during Auto-Teacher Rescue OR post-report window
+	if _bug_recording_rescue and auto_teacher_rescue_active:
+		var rescue_sample: Dictionary = _capture_bug_frame_sample()
+		if not rescue_sample.is_empty():
+			_bug_active_frame_idx += 1
+			_write_bug_frame_to_disk(rescue_sample, _bug_active_report_id, _bug_active_reason, _bug_active_seq_id, _bug_active_frame_idx)
+	elif _bug_post_remaining > 0:
+		var post_sample: Dictionary = _capture_bug_frame_sample()
+		if not post_sample.is_empty():
+			_bug_active_frame_idx += 1
+			_write_bug_frame_to_disk(post_sample, _bug_active_report_id, _bug_active_reason, _bug_active_seq_id, _bug_active_frame_idx)
+			_bug_post_remaining -= 1
+			if _bug_post_remaining == 0:
+				bug_report_toast_text = "✓ FSD Report #%d saved (%s • %d frames -> data/fsd_bug_reports/)" % [
+					bug_report_count, _bug_active_reason, _bug_active_frame_idx
+				]
+				bug_report_toast_timer = 4.5
+				print("[FSD-REPORT] Completed %d-frame training clip for %s (%s)" % [
+					_bug_active_frame_idx, _bug_active_report_id, _bug_active_reason
+				])
+	elif autopilot_enabled or expert_enabled:
+		var sample: Dictionary = _capture_bug_frame_sample()
+		if not sample.is_empty():
+			_bug_ring_buf.append(sample)
+			while _bug_ring_buf.size() > BUG_RING_MAX_FRAMES:
+				_bug_ring_buf.pop_front()
+
+
+func _penalty_weight_for_reason(reason: String) -> float:
+	match reason:
+		"pedestrian_hit":
+			return 6.0
+		"vehicle_collision":
+			return 5.0
+		"red_light_run":
+			return 4.0
+		"curb_mount":
+			return 3.8
+		"auto_off_route_recovery", "missed_turn":
+			return 3.4
+		"auto_stuck_phantom_brake", "phantom_brake_stuck", "auto_stuck_deadlock":
+			return 3.2
+		_:
+			return 2.8
+
+
+func report_fsd_issue(custom_tag: String = "", is_auto_rescue: bool = false, penalty_w: float = -1.0) -> void:
+	## One-key / one-click (or Automatic Stuck Watchdog) Tesla FSD Issue Snapshot Reporter.
+	## Saves full HUD screenshot + rolling 12 pre-frames + post/Teacher-rescue recovery frames
+	## labeled with Expert Teacher ground truth directly into data/fsd_bug_reports/manifest.jsonl!
+	DirAccess.make_dir_recursive_absolute(_bug_dir.path_join("frames"))
+	DirAccess.make_dir_recursive_absolute(_bug_dir.path_join("screenshots"))
+
+	bug_report_count += 1
+	var ts: int = int(Time.get_unix_time_from_system())
+	var report_id: String = ("auto_%03d_%d" if is_auto_rescue else "bug_%03d_%d") % [bug_report_count, ts]
+	var reason: String = custom_tag.strip_edges()
+	if reason.is_empty():
+		var lane_err: float = float(_last_expert_info.get("lane_error_m", 0.0))
+		var red_l: bool = bool(_last_expert_info.get("red_light", false))
+		var ped_a: bool = bool(_last_expert_info.get("pedestrian_ahead", false))
+		var ped_d: float = float(_last_expert_info.get("pedestrian_dist_m", 99.0))
+		var nav_c: int = int(_last_expert_info.get("nav_cmd", 0))
+		if speed_kmh < 3.5 and not red_l and not ped_a and _ap_hazard_prob >= 0.55:
+			reason = "phantom_brake_stuck"
+		elif nav_c != 0 and lane_err > 3.2:
+			reason = "missed_turn"
+		elif ped_a and ped_d < 4.5 and _ap_brake_cmd < 0.20:
+			reason = "pedestrian_near_miss"
+		elif lane_err > 1.35:
+			reason = "lane_drift"
+		else:
+			reason = "fsd_issue_flagged"
+
+	# 1. Save full viewport HUD screenshot for visual inspection
+	var shot_rel: String = "data/fsd_bug_reports/screenshots/%s_hud.jpg" % report_id
+	var vimg: Image = get_viewport().get_texture().get_image()
+	if vimg != null and not vimg.is_empty():
+		vimg.save_jpg(_bug_dir.path_join("screenshots/%s_hud.jpg" % report_id), 0.90)
+
+	# 2. Flush rolling pre-trigger 8-camera sequence (plus current instant)
+	_bug_active_penalty_w = penalty_w if penalty_w > 0.0 else _penalty_weight_for_reason(reason)
+	var seq_id: int = 10000 + bug_report_count
+	var f_idx: int = 0
+	for s in _bug_ring_buf:
+		f_idx += 1
+		_write_bug_frame_to_disk(s, report_id, reason, seq_id, f_idx)
+	var now_sample: Dictionary = _capture_bug_frame_sample()
+	if not now_sample.is_empty():
+		f_idx += 1
+		_write_bug_frame_to_disk(now_sample, report_id, reason, seq_id, f_idx)
+
+	# 3. Log compact human-readable incident summary
+	var street: String = str(world_ref.get("current_street_name")) if world_ref != null else "Unknown"
+	var summary := {
+		"report_id": report_id,
+		"report_num": bug_report_count,
+		"auto_triggered": is_auto_rescue,
+		"unix_time": ts,
+		"reason": reason,
+		"street": street,
+		"pos": [snappedf(global_position.x, 0.1), snappedf(global_position.z, 0.1)],
+		"speed_kmh": snappedf(speed_kmh, 0.1),
+		"nav_cmd": int(_last_expert_info.get("nav_cmd", 0)),
+		"expert_hazard": bool(_last_expert_info.get("hazard", false)),
+		"expert_red_light": bool(_last_expert_info.get("red_light", false)),
+		"expert_ped_ahead": bool(_last_expert_info.get("pedestrian_ahead", false)),
+		"expert_target_kmh": snappedf(float(_last_expert_info.get("target_speed_mps", 0.0)) * 3.6, 0.1),
+		"expert_steer": snappedf(float(_last_expert_info.get("clean_steer", 0.0)), 0.001),
+		"fsd_model": str(last_decision.get("model", "none")),
+		"fsd_hazard_prob": snappedf(_ap_hazard_prob, 0.001),
+		"fsd_steer": snappedf(_ap_steer_cmd, 0.001),
+		"fsd_brake": snappedf(_ap_brake_cmd, 0.001),
+		"fsd_target_kmh": snappedf(float(last_decision.get("target_speed_kmh", 0.0)), 0.1),
+		"screenshot": shot_rel,
+		"pre_frames": f_idx,
+		"post_frames_planned": -1 if is_auto_rescue else BUG_POST_FRAMES,
+	}
+	var idx_path: String = _bug_dir.path_join("reports_index.jsonl")
+	var f := FileAccess.open(idx_path, FileAccess.READ_WRITE)
+	if f == null:
+		f = FileAccess.open(idx_path, FileAccess.WRITE)
+	if f != null:
+		f.seek_end()
+		f.store_line(JSON.stringify(summary))
+		f.close()
+
+	# 4. Stream either full Teacher-rescue frames OR 8 post-trigger frames
+	_bug_active_report_id = report_id
+	_bug_active_reason = reason
+	_bug_active_seq_id = seq_id
+	_bug_active_frame_idx = f_idx
+	_bug_recording_rescue = is_auto_rescue
+	_bug_post_remaining = 0 if is_auto_rescue else BUG_POST_FRAMES
+	_bug_ring_buf.clear()
+
+	if is_auto_rescue:
+		bug_report_toast_text = "⚡ Auto-Report #%d (%s) — Teacher taking over to rescue & learn!" % [bug_report_count, reason]
+		bug_report_toast_timer = 8.0
+	else:
+		bug_report_toast_text = "⚑ Recording FSD Report #%d (%s @ %s)..." % [bug_report_count, reason, street]
+		bug_report_toast_timer = 5.0
+	print("[FSD-REPORT] Triggered %s (auto=%s) | reason=%s | street=%s | pre_frames=%d | fsd_haz=%.0f%% vs expert_haz=%s" % [
+		report_id, str(is_auto_rescue), reason, street, f_idx, _ap_hazard_prob * 100.0, str(summary["expert_hazard"])
+	])
+
+
+func _step_auto_rescue_watchdog(delta: float) -> void:
+	## Self-healing closed-loop monitor: if FSD gets stuck (phantom brake on green, deadlock, or
+	## severe off-route), automatically reports the incident, lets the Expert Teacher drive through
+	## the tricky maneuver while recording every frame, then hands control smoothly back to FSD!
+	if not auto_rescue_enabled:
+		return
+	if _rescue_cooldown_t > 0.0:
+		_rescue_cooldown_t = maxf(0.0, _rescue_cooldown_t - delta)
+
+	var lane_err: float = float(_last_expert_info.get("lane_error_m", 0.0))
+	var red_l: bool = bool(_last_expert_info.get("red_light", false))
+	var ped_a: bool = bool(_last_expert_info.get("pedestrian_ahead", false))
+	var obs_d: float = float(_last_expert_info.get("obstacle_dist_m", 99.0))
+	var nav_c: int = int(_last_expert_info.get("nav_cmd", 0))
+
+	if not auto_teacher_rescue_active:
+		if _rescue_cooldown_t > 0.0:
+			return
+		# 1. Clear-road phantom brake (e.g. stuck on green light with false high hazard!)
+		if speed_kmh < 2.2 and not red_l and not ped_a and obs_d > 9.0:
+			_stuck_clear_t += delta
+		else:
+			_stuck_clear_t = maxf(0.0, _stuck_clear_t - delta * 2.0)
+
+		# 2. General non-red-light deadlock (e.g. wedged near curb/corner)
+		if speed_kmh < 1.2 and not red_l and not ped_a:
+			_stuck_any_t += delta
+		else:
+			_stuck_any_t = maxf(0.0, _stuck_any_t - delta * 2.0)
+
+		# 3. Severe off-route / missed turn drift
+		if lane_err > 7.0:
+			_off_route_t += delta
+		else:
+			_off_route_t = maxf(0.0, _off_route_t - delta * 2.0)
+
+		var trigger_reason: String = ""
+		if _stuck_clear_t >= 3.2:
+			trigger_reason = "auto_stuck_phantom_brake"
+		elif _stuck_any_t >= 5.0:
+			trigger_reason = "auto_stuck_deadlock"
+		elif _off_route_t >= 2.2:
+			trigger_reason = "auto_off_route_recovery"
+
+		if not trigger_reason.is_empty():
+			_stuck_clear_t = 0.0
+			_stuck_any_t = 0.0
+			_off_route_t = 0.0
+			_rescue_elapsed_t = 0.0
+			_rescue_wedged_t = 0.0
+			auto_teacher_rescue_active = true
+			auto_rescue_count += 1
+			auto_rescue_reason = trigger_reason
+			if trigger_reason == "auto_off_route_recovery":
+				_record_mistake_penalty("off_route", 30, 3.4, "OFF-ROUTE / MISSED TURN", false)
+			else:
+				_record_mistake_penalty("stuck", 25, 3.2, "STUCK / PHANTOM BRAKE", false)
+			report_fsd_issue(trigger_reason, true)
+			print("[FSD-AUTO-RESCUE] #%d Engaged Expert Teacher takeover (%s)" % [auto_rescue_count, trigger_reason])
+	else:
+		_rescue_elapsed_t += delta
+		# Safety escape if car was physically wedged against a building/curb before Teacher took over
+		if speed_kmh < 0.8 and not red_l and not ped_a:
+			_rescue_wedged_t += delta
+			if _rescue_wedged_t >= 2.8 and expert != null and expert.nav_route_pts.size() >= 2:
+				_rescue_wedged_t = 0.0
+				var ri: int = clampi(expert._route_i, 0, expert.nav_route_pts.size() - 2)
+				var p0: Vector3 = expert.nav_route_pts[ri]
+				var p1: Vector3 = expert.nav_route_pts[ri + 1]
+				var dir_v: Vector3 = p1 - p0
+				dir_v.y = 0.0
+				if dir_v.length() > 0.1:
+					dir_v = dir_v.normalized()
+					var safe_pos := Vector3(p0.x, 0.50, p0.z)
+					_pending_teleport_xform = Transform3D(Basis(Vector3.UP, atan2(dir_v.x, dir_v.z)), safe_pos)
+					_pending_custom_teleport = true
+					sleeping = false
+					print("[FSD-AUTO-RESCUE] Car physically wedged -> snapped cleanly back onto route centerline")
+		else:
+			_rescue_wedged_t = 0.0
+
+		# Hand control smoothly back to Neural FSD once cleanly moving & aligned on the lane (or max 9.5s)
+		var recovered_cleanly: bool = (_rescue_elapsed_t >= 3.5 and speed_kmh >= 11.0 and lane_err <= 1.35 and nav_c == 0)
+		var rescue_timed_out: bool = (_rescue_elapsed_t >= 9.5)
+		if recovered_cleanly or rescue_timed_out:
+			_finish_auto_teacher_rescue("Recovered cleanly" if recovered_cleanly else "Max rescue window")
+
+
+func _finish_auto_teacher_rescue(note: String) -> void:
+	if not auto_teacher_rescue_active:
+		return
+	auto_teacher_rescue_active = false
+	_bug_recording_rescue = false
+	_rescue_cooldown_t = 4.0
+	_ap_reset_hidden = true # Flush stale phantom-brake GRU hidden state on handback!
+	var frames_saved: int = _bug_active_frame_idx
+	bug_report_toast_text = "✓ Teacher Rescue #%d done (+%d frames saved) -> Resumed FSD v2.3" % [auto_rescue_count, frames_saved]
+	bug_report_toast_timer = 4.5
+	print("[FSD-AUTO-RESCUE] #%d Complete (%s) | saved %d frames -> Resumed FSD v2.3" % [auto_rescue_count, note, frames_saved])
+
+
+func toggle_live_feedback_loop() -> void:
+	live_feedback_enabled = not live_feedback_enabled
+	_live_fb_gap = true
+	bug_report_toast_text = "⟳ Live Feedback Loop: %s (%d frames collected)" % [
+		"ON (auto-collecting + Teacher rescue)" if live_feedback_enabled else "PAUSED",
+		live_feedback_frames
+	]
+	bug_report_toast_timer = 3.5
+	print("[FSD-LOOP] Live feedback loop toggled -> %s" % str(live_feedback_enabled))
+
+
+func _write_live_feedback_frame(sample: Dictionary, tag: String) -> void:
+	DirAccess.make_dir_recursive_absolute(_live_fb_dir.path_join("frames"))
+	live_feedback_frames += 1
+	_live_fb_frame_idx += 1
+	var fid: String = "fb_%06d" % live_feedback_frames
+	var cam_rel_paths: Dictionary = {}
+	var cam_imgs: Dictionary = sample["cam_imgs"]
+	for cname in FSD_CAMERAS:
+		var img: Image = cam_imgs[cname]
+		var abs_path: String = _live_fb_dir.path_join("frames/%s_%s.jpg" % [fid, cname])
+		img.save_jpg(abs_path, 0.88)
+		cam_rel_paths[cname] = "data/fsd_live_feedback/frames/%s_%s.jpg" % [fid, cname]
+
+	var rec := {
+		"id": fid,
+		"is_live_feedback": true,
+		"feedback_tag": tag,
+		"seq_id": _live_fb_seq_id,
+		"frame": _live_fb_frame_idx,
+		"cameras": cam_rel_paths,
+		"speed_kmh": sample["speed_kmh"],
+		"prev_steer": sample["prev_steer"],
+		"yaw_rate_dps": sample["yaw_rate_dps"],
+		"nav_cmd": sample["nav_cmd"],
+		"waypoints": sample["waypoints"],
+		"target_speed_mps": sample["target_speed_mps"],
+		"hazard": sample["hazard"],
+		"red_light": sample["red_light"],
+		"pedestrian_ahead": sample["pedestrian_ahead"],
+		"pedestrian_dist_m": sample["pedestrian_dist_m"],
+		"obstacle_type": sample["obstacle_type"],
+		"lane_idx": sample["lane_idx"],
+		"clean_steer": sample["clean_steer"],
+		"clean_throttle": sample["clean_throttle"],
+		"clean_brake": sample["clean_brake"],
+		"lane_error_m": sample["lane_error_m"],
+		"is_perturbing": false,
+		"lighting": sample["lighting"],
+		"fsd_pred": sample["fsd_pred"],
+	}
+	var manifest_path: String = _live_fb_dir.path_join("manifest.jsonl")
+	var f := FileAccess.open(manifest_path, FileAccess.READ_WRITE)
+	if f == null:
+		f = FileAccess.open(manifest_path, FileAccess.WRITE)
+	if f != null:
+		f.seek_end()
+		f.store_line(JSON.stringify(rec))
+		f.close()
+
+
+func _step_live_feedback_collector(delta: float) -> void:
+	## Continuous online shadow/DAgger collector while testing FSD interactively:
+	## logs high-signal turns, pedestrian encounters, Student-vs-Teacher disagreements,
+	## and periodic balanced cruise bursts directly to data/fsd_live_feedback/manifest.jsonl!
+	if not live_feedback_enabled or _cli_collect_target > 0 or _cli_eval_duration_s > 0.0:
+		return
+	if not autopilot_enabled or auto_teacher_rescue_active:
+		_live_fb_gap = true
+		return
+	if Engine.get_process_frames() < 15 or _last_expert_info.is_empty():
+		return
+
+	_live_fb_cruise_t += delta
+	_live_fb_timer += delta
+	if _live_fb_timer < 0.20:
+		return
+	_live_fb_timer = 0.0
+
+	# Avoid bloating disk with dozens of identical red-light stopped frames
+	var red_l: bool = bool(_last_expert_info.get("red_light", false))
+	if speed_kmh < 0.8 and red_l:
+		_live_fb_stopped_cnt += 1
+		if _live_fb_stopped_cnt > 2:
+			_live_fb_gap = true
+			return
+	else:
+		_live_fb_stopped_cnt = 0
+
+	var nav_c: int = int(_last_expert_info.get("nav_cmd", 0))
+	var ped_a: bool = bool(_last_expert_info.get("pedestrian_ahead", false))
+	var ped_d: float = float(_last_expert_info.get("pedestrian_dist_m", 99.0))
+	var lane_err: float = float(_last_expert_info.get("lane_error_m", 0.0))
+	var exp_st: float = float(_last_expert_info.get("clean_steer", 0.0))
+	var exp_haz: float = 1.0 if bool(_last_expert_info.get("hazard", false)) else 0.0
+
+	var tag: String = ""
+	if nav_c != 0:
+		tag = "turn"
+	elif ped_a or ped_d < 16.0:
+		tag = "pedestrian"
+	elif absf(_ap_steer_cmd - exp_st) >= 0.10:
+		tag = "steer_disagree"
+	elif absf(_ap_hazard_prob - exp_haz) >= 0.30:
+		tag = "hazard_disagree"
+	elif lane_err >= 0.55:
+		tag = "lane_recovery"
+	elif _live_fb_burst_rem > 0:
+		tag = "cruise_balance"
+		_live_fb_burst_rem -= 1
+	elif _live_fb_cruise_t >= 5.0 and speed_kmh > 8.0:
+		_live_fb_cruise_t = 0.0
+		_live_fb_burst_rem = 5
+		tag = "cruise_balance"
+
+	if tag.is_empty():
+		_live_fb_gap = true
+		return
+
+	if _live_fb_gap:
+		_live_fb_seq_id += 1
+		_live_fb_frame_idx = 0
+		_live_fb_gap = false
+
+	var sample: Dictionary = _capture_bug_frame_sample()
+	if not sample.is_empty():
+		_write_live_feedback_frame(sample, tag)
+
+
+func _log_score_event(kind: String, category: String, delta_pts: int, label: String) -> void:
+	DirAccess.make_dir_recursive_absolute(_bug_dir)
+	var street: String = str(world_ref.get("current_street_name")) if world_ref != null else "Unknown"
+	var ev := {
+		"unix_time": int(Time.get_unix_time_from_system()),
+		"kind": kind,
+		"category": category,
+		"delta_pts": delta_pts,
+		"label": label,
+		"street": street,
+		"fsd_score": fsd_score,
+		"improvement_score": fsd_improvement_score,
+		"penalty_score": fsd_penalty_score,
+		"mistakes": mistake_counts.duplicate(),
+		"improved": improved_counts.duplicate(),
+	}
+	var p: String = _bug_dir.path_join("score_history.jsonl")
+	var f := FileAccess.open(p, FileAccess.READ_WRITE)
+	if f == null:
+		f = FileAccess.open(p, FileAccess.WRITE)
+	if f != null:
+		f.seek_end()
+		f.store_line(JSON.stringify(ev))
+		f.close()
+
+
+func _record_mistake_penalty(cat: String, pen_pts: int, pen_weight: float, label: String, auto_report: bool = true, report_tag: String = "") -> void:
+	fsd_score -= pen_pts
+	fsd_penalty_score += pen_pts
+	mistake_counts[cat] = int(mistake_counts.get(cat, 0)) + 1
+	_rew_turn_had_mistake = true
+	_rew_clean_dist_m = 0.0
+	score_event_text = "PENALTY -%d  •  %s (Loss Weight %.1fx)" % [pen_pts, label, pen_weight]
+	score_event_color = Color(1.0, 0.30, 0.26)
+	score_event_timer = 4.2
+	_log_score_event("penalty", cat, -pen_pts, label)
+	print("[FSD-PENALTY] -%d (%s) | total_score=%d | mistakes=%s" % [pen_pts, label, fsd_score, JSON.stringify(mistake_counts)])
+	if auto_report and not report_tag.is_empty():
+		report_fsd_issue(report_tag, false, pen_weight)
+
+
+func _record_improvement_reward(cat: String, base_pts: int, label: String, prior_mistake_cats: Array[String]) -> void:
+	var had_prior: bool = false
+	for mc in prior_mistake_cats:
+		if int(mistake_counts.get(mc, 0)) > 0:
+			had_prior = true
+			break
+	var bonus: int = 15 if had_prior else 0
+	var total_pts: int = base_pts + bonus
+	fsd_score += total_pts
+	fsd_improvement_score += total_pts
+	improved_counts[cat] = int(improved_counts.get(cat, 0)) + 1
+	score_event_text = ("+%d IMPROVED!  •  %s" if had_prior else "+%d  •  %s") % [total_pts, label]
+	score_event_color = Color(0.22, 0.96, 0.56)
+	score_event_timer = 3.5
+	_log_score_event("improvement", cat, total_pts, label)
+	print("[FSD-IMPROVED] +%d (%s) | total_score=%d | imp_score=%d" % [total_pts, label, fsd_score, fsd_improvement_score])
+
+
+func _step_mistake_scorer(delta: float) -> void:
+	## Continuously scores Neural FSD driving: penalizes pedestrian hits, vehicle collisions,
+	## curb/sidewalk mounts, and red-light runs (automatically logging penalized training clips!),
+	## and awards Improvement Points when FSD cleanly handles yields, 90° turns, stops, and lanes.
+	if score_event_timer > 0.0:
+		score_event_timer = maxf(0.0, score_event_timer - delta)
+	if _pen_ped_cd > 0.0: _pen_ped_cd = maxf(0.0, _pen_ped_cd - delta)
+	if _pen_car_cd > 0.0: _pen_car_cd = maxf(0.0, _pen_car_cd - delta)
+	if _pen_curb_cd > 0.0: _pen_curb_cd = maxf(0.0, _pen_curb_cd - delta)
+	if _pen_red_cd > 0.0: _pen_red_cd = maxf(0.0, _pen_red_cd - delta)
+	if _rew_ped_cd > 0.0: _rew_ped_cd = maxf(0.0, _rew_ped_cd - delta)
+	if _rew_red_cd > 0.0: _rew_red_cd = maxf(0.0, _rew_red_cd - delta)
+
+	if auto_teacher_rescue_active or expert == null:
+		_rew_prev_pos = global_position
+		return
+
+	var ped_a: bool = bool(_last_expert_info.get("pedestrian_ahead", false))
+	var ped_d: float = float(_last_expert_info.get("pedestrian_dist_m", 99.0))
+	var obs_d: float = float(_last_expert_info.get("obstacle_dist_m", 99.0))
+	var obs_type: String = str(_last_expert_info.get("obstacle_type", "none"))
+	var red_l: bool = bool(_last_expert_info.get("red_light", false))
+	var lane_err: float = float(_last_expert_info.get("lane_error_m", 0.0))
+	var nav_c: int = int(_last_expert_info.get("nav_cmd", 0))
+
+	# --- 1. MISTAKE PENALTIES (auto-logged to data/fsd_bug_reports/ with high penalty_weight!) ---
+	# A. Pedestrian Hit (-100 pts, 6.0x training penalty)
+	if ped_d < 1.15 and speed_kmh > 2.5 and _pen_ped_cd <= 0.0:
+		_pen_ped_cd = 4.0
+		_record_mistake_penalty("pedestrian", 100, 6.0, "PEDESTRIAN HIT!", true, "pedestrian_hit")
+
+	# B. Vehicle Collision (-75 pts, 5.0x training penalty)
+	if obs_type == "vehicle" and ((obs_d < 1.05 and speed_kmh > 3.5) or (obs_d < 2.2 and g_total > 1.65)) and _pen_car_cd <= 0.0:
+		_pen_car_cd = 4.0
+		_record_mistake_penalty("vehicle", 75, 5.0, "VEHICLE COLLISION!", true, "vehicle_collision")
+
+	# C. Curb / Sidewalk Mount (-35 pts, 3.8x training penalty) using exact GIS Manhattan roadway geometry!
+	var on_road: bool = true
+	if world_ref != null and world_ref.get("graph") != null:
+		var g: ManhattanGraph = world_ref.get("graph")
+		if g != null and g.loaded:
+			on_road = g.is_point_on_roadway(global_position, -0.45)
+	if not on_road and speed_kmh > 2.0:
+		_curb_off_t += delta
+		if _curb_off_t >= 0.30 and _pen_curb_cd <= 0.0:
+			_pen_curb_cd = 4.5
+			_curb_off_t = 0.0
+			_record_mistake_penalty("curb", 35, 3.8, "CURB / SIDEWALK MOUNT!", true, "curb_mount")
+	else:
+		_curb_off_t = 0.0
+
+	# D. Red-Light Violation (-40 pts, 4.0x training penalty)
+	if red_l and speed_kmh > 16.0 and current_brake < 0.25 and _pen_red_cd <= 0.0:
+		_pen_red_cd = 5.0
+		_record_mistake_penalty("red_light", 40, 4.0, "RED LIGHT VIOLATION!", true, "red_light_run")
+
+	# --- 2. IMPROVEMENT REWARDS (+pts for clean mastery, +15 bonus if improving a prior mistake!) ---
+	# A. Clean Pedestrian Yield (+25 / +40)
+	if ped_a and ped_d >= 2.0 and ped_d < 14.0 and speed_kmh < 5.5 and _rew_ped_cd <= 0.0:
+		_rew_ped_cd = 7.0
+		_record_improvement_reward("pedestrian", 25, "CLEAN PEDESTRIAN YIELD", ["pedestrian"])
+
+	# B. Clean Red-Light Stop (+15 / +30)
+	if red_l and speed_kmh < 2.0 and _rew_red_cd <= 0.0:
+		_rew_red_cd = 10.0
+		_record_improvement_reward("red_light", 15, "CLEAN RED-LIGHT STOP", ["red_light"])
+
+	# C. Clean 90° Turn Completion without Curb/Collision (+20 / +35)
+	if nav_c != 0:
+		if not _rew_in_turn:
+			_rew_in_turn = true
+			_rew_turn_had_mistake = false
+	elif _rew_in_turn:
+		_rew_in_turn = false
+		if not _rew_turn_had_mistake and on_road and lane_err <= 2.4 and speed_kmh > 6.0:
+			_record_improvement_reward("turn", 20, "CLEAN 90° TURN", ["curb", "off_route", "stuck"])
+
+	# D. Clean 100m Lane-Locked Cruise (+10)
+	if _rew_prev_pos != Vector3.ZERO:
+		var sd: float = global_position.distance_to(_rew_prev_pos)
+		if sd < 4.0:
+			if on_road and lane_err <= 0.80 and speed_kmh > 8.0:
+				_rew_clean_dist_m += sd
+				if _rew_clean_dist_m >= 100.0:
+					_rew_clean_dist_m = 0.0
+					_record_improvement_reward("lane", 10, "100m CLEAN LANE LOCK", ["curb", "off_route"])
+			elif not on_road or lane_err > 1.8:
+				_rew_clean_dist_m = 0.0
+	_rew_prev_pos = global_position
+
+
+func _step_autonomous_reverse(delta: float) -> void:
+	## Authentic Tesla Autonomous Reverse / 3-Point Unstuck Maneuver:
+	## When nose-blocked against a curb, building corner, or blocking car (not red light / pedestrian)
+	## and rear sensors confirm clear space behind the bumper, shifts into [R], turns on white backup
+	## lights, backs up ~4m with counter-steering toward the open lane, stops, and resumes [D]!
+	if _auto_rev_cd > 0.0:
+		_auto_rev_cd = maxf(0.0, _auto_rev_cd - delta)
+	if expert == null:
+		return
+
+	var red_l: bool = bool(_last_expert_info.get("red_light", false))
+	var ped_a: bool = bool(_last_expert_info.get("pedestrian_ahead", false))
+	var on_road: bool = true
+	if world_ref != null and world_ref.get("graph") != null:
+		var g: ManhattanGraph = world_ref.get("graph")
+		if g != null and g.loaded:
+			on_road = g.is_point_on_roadway(global_position, -0.35)
+
+	if not auto_reverse_active:
+		if _auto_rev_cd > 0.0 or red_l or ped_a:
+			_auto_rev_block_t = 0.0
+			return
+		var trying_to_move: bool = (current_throttle > 0.14) or (_ap_throttle_cmd > 0.14) or auto_teacher_rescue_active or expert_enabled
+		var nose_stuck: bool = speed_kmh < 1.3 and (expert.front_close_blocked or (not on_road and trying_to_move) or (trying_to_move and current_brake < 0.25))
+		if nose_stuck:
+			_auto_rev_block_t += delta
+		else:
+			_auto_rev_block_t = maxf(0.0, _auto_rev_block_t - delta * 2.5)
+
+		if _auto_rev_block_t >= 1.55:
+			var rear_clear: float = expert.get_rear_clearance_m()
+			if rear_clear >= 2.8:
+				_auto_rev_block_t = 0.0
+				auto_reverse_active = true
+				_auto_rev_phase = 1
+				_auto_rev_elapsed = 0.0
+				_auto_rev_dist_m = 0.0
+				_auto_rev_start_pos = global_position
+				# 3-point turn counter-steer: turn wheels OPPOSITE the desired forward route side while backing up
+				# so the nose swings directly toward the open lane!
+				var desired_side: float = 0.0
+				if expert.last_waypoints_ego.size() >= 3:
+					desired_side = expert.last_waypoints_ego[2].x
+				if absf(desired_side) < 0.25:
+					desired_side = float(expert.next_nav_cmd)
+				if absf(desired_side) < 0.1:
+					desired_side = -1.0 # Default swing nose left back into lane away from right curb
+				_auto_rev_steer = clampf((-1.0 if desired_side > 0.0 else 1.0) * 0.72, -0.80, 0.80)
+				bug_report_toast_text = "⟲ Autonomous Reverse [R]: clearing frontal blockage (rear clear %.1fm)..." % rear_clear
+				bug_report_toast_timer = 4.0
+				print("[FSD-REVERSE] Engaged [R] backup maneuver (rear_clear=%.1fm, counter_steer=%+.2f)" % [rear_clear, _auto_rev_steer])
+	else:
+		_auto_rev_elapsed += delta
+		_auto_rev_dist_m = global_position.distance_to(_auto_rev_start_pos)
+		var rear_clear: float = expert.get_rear_clearance_m()
+		if _auto_rev_phase == 1:
+			# Back up ~4.2m (or up to 2.6s), immediately stopping if rear clearance shrinks < 2.1m!
+			if _auto_rev_dist_m >= 4.2 or _auto_rev_elapsed >= 2.6 or rear_clear < 2.1:
+				_auto_rev_phase = 2
+				_auto_rev_elapsed = 0.0
+		else:
+			# Smooth brake to full stop before shifting cleanly back to [D]
+			if speed_kmh < 0.8 or _auto_rev_elapsed >= 0.8:
+				auto_reverse_active = false
+				_auto_rev_phase = 0
+				_auto_rev_cd = 5.5
+				_ap_reset_hidden = true
+				bug_report_toast_text = "✓ Autonomous Reverse done (backed up %.1fm) -> Resumed [D]" % _auto_rev_dist_m
+				bug_report_toast_timer = 3.8
+				print("[FSD-REVERSE] Completed backup (%.1fm) -> Resumed [D]" % _auto_rev_dist_m)
+
+
+func _load_odometer() -> void:
+	if _odo_path.is_empty() or not FileAccess.file_exists(_odo_path):
+		return
+	var f := FileAccess.open(_odo_path, FileAccess.READ)
+	if f == null:
+		return
+	var txt: String = f.get_as_text()
+	f.close()
+	var parsed: Variant = JSON.parse_string(txt)
+	if typeof(parsed) == TYPE_DICTIONARY:
+		odo_training_miles = float(parsed.get("training_miles_sim_total", 0.0))
+		odo_pending_feedback_miles = float(parsed.get("pending_feedback_miles", 0.0))
+		odo_testing_fsd_miles = float(parsed.get("testing_miles_fsd", 0.0))
+		odo_testing_expert_miles = float(parsed.get("testing_miles_expert", 0.0))
+		odo_manual_miles = float(parsed.get("manual_miles", 0.0))
+		odo_training_rounds = int(parsed.get("training_rounds_completed", 0))
+		odo_last_trained_reports = int(parsed.get("last_trained_bug_reports", 0))
+		odo_last_trained_fb_frames = int(parsed.get("last_trained_feedback_frames", 0))
+
+
+func _save_odometer() -> void:
+	if _odo_path.is_empty():
+		return
+	var data := {
+		"training_miles_sim_total": snappedf(odo_training_miles, 0.0001),
+		"pending_feedback_miles": snappedf(odo_pending_feedback_miles, 0.0001),
+		"testing_miles_fsd": snappedf(odo_testing_fsd_miles, 0.0001),
+		"testing_miles_expert": snappedf(odo_testing_expert_miles, 0.0001),
+		"manual_miles": snappedf(odo_manual_miles, 0.0001),
+		"training_rounds_completed": odo_training_rounds,
+		"last_trained_bug_reports": odo_last_trained_reports,
+		"last_trained_feedback_frames": odo_last_trained_fb_frames,
+	}
+	var f := FileAccess.open(_odo_path, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(data, "  ") + "\n")
+		f.close()
+
+
+func _step_odometer(delta: float) -> void:
+	if _odo_prev_pos == Vector3.ZERO:
+		_odo_prev_pos = global_position
+		return
+	var step_m: float = global_position.distance_to(_odo_prev_pos)
+	_odo_prev_pos = global_position
+	# Ignore teleport jumps (> 3.5m in one physics tick)
+	if step_m > 0.001 and step_m < 3.5:
+		var d_mi: float = step_m / METERS_PER_MILE
+		odo_trip_miles += d_mi
+		if _cli_collect_target > 0:
+			odo_training_miles += d_mi
+		elif auto_teacher_rescue_active:
+			odo_testing_expert_miles += d_mi
+			odo_pending_feedback_miles += d_mi
+		elif autopilot_enabled:
+			odo_testing_fsd_miles += d_mi
+			if live_feedback_enabled and _cli_eval_duration_s <= 0.0:
+				odo_pending_feedback_miles += d_mi
+		elif expert_enabled:
+			odo_testing_expert_miles += d_mi
+			if recording_enabled:
+				odo_pending_feedback_miles += d_mi
+		else:
+			odo_manual_miles += d_mi
+
+	_odo_save_timer += delta
+	if _odo_save_timer >= 5.0:
+		_odo_save_timer = 0.0
+		_save_odometer()
+
+
+func _exit_tree() -> void:
+	_save_odometer()
