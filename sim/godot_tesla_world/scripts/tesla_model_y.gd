@@ -1914,7 +1914,7 @@ func _capture_bug_frame_sample() -> Dictionary:
 		return {}
 	# NEVER record reverse-gear frames (inverted steering sign!) or far off-route frames
 	# where the old A* polyline points through buildings with full-lock ±1.0 steering.
-	if gear_state == "R" or speed_kmh < -0.3 or bool(_last_expert_info.get("is_reversing", false)):
+	if gear_str == "R" or auto_reverse_active or speed_kmh < -0.3 or bool(_last_expert_info.get("is_reversing", false)):
 		return {}
 	var lane_err_cur: float = absf(float(_last_expert_info.get("lane_error_m", 0.0)))
 	if lane_err_cur > 2.2:
@@ -2374,7 +2374,7 @@ func _step_live_feedback_collector(delta: float) -> void:
 	var exp_haz: float = 1.0 if bool(_last_expert_info.get("hazard", false)) else 0.0
 
 	# Skip off-route (>2.2m) or reversing frames so live feedback never poisons forward lane-keeping
-	if absf(lane_err) > 2.2 or gear_state == "R" or speed_kmh < -0.3 or bool(_last_expert_info.get("is_reversing", false)):
+	if absf(lane_err) > 2.2 or gear_str == "R" or auto_reverse_active or speed_kmh < -0.3 or bool(_last_expert_info.get("is_reversing", false)):
 		_live_fb_gap = true
 		return
 
