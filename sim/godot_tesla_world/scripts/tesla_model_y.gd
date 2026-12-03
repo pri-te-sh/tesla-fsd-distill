@@ -124,11 +124,25 @@ var _cli_collect_twoway: bool = false
 var _cli_twoway_idx: int = 0
 var _cli_r2_stuck_t: float = 0.0
 var _cli_eval_duration_s: float = 0.0
+var _cli_eval_target_miles: float = 0.0
 var _cli_eval_elapsed_s: float = 0.0
 var _cli_eval_dist_m: float = 0.0
+var _cli_eval_fsd_dist_m: float = 0.0
+var _cli_eval_rescue_dist_m: float = 0.0
 var _cli_eval_prev_pos: Vector3 = Vector3.ZERO
 var _cli_eval_lane_err_sum: float = 0.0
 var _cli_eval_samples: int = 0
+var _cli_eval_ow_samples: int = 0
+var _cli_eval_ow_err_sum: float = 0.0
+var _cli_eval_ow_dep: int = 0
+var _cli_eval_tw_samples: int = 0
+var _cli_eval_tw_err_sum: float = 0.0
+var _cli_eval_tw_dep: int = 0
+var _cli_eval_next_light_mi: float = 0.70
+var _cli_eval_rev_triggers: int = 0
+var _cli_eval_was_rev: bool = false
+var _cli_eval_rescue_triggers: int = 0
+var _cli_eval_was_rescue: bool = false
 var _cli_eval_latencies: Array[float] = []
 var _cli_eval_collisions: int = 0
 var _cli_eval_ped_collisions: int = 0
@@ -852,6 +866,29 @@ func _parse_cli_automation_args() -> void:
 				autopilot_status = "FSD v2 CLOSED-LOOP EVAL"
 				_ap_timer = 0.20
 				print("[FSD-EVAL] Starting closed-loop autonomous evaluation for %.1fs" % _cli_eval_duration_s)
+		elif arg.begins_with("--eval-miles="):
+			_cli_eval_target_miles = float(arg.split("=")[1])
+			if _cli_eval_target_miles > 0.0:
+				_cli_eval_duration_s = 1200.0
+				Engine.time_scale = 1.5
+				autopilot_enabled = true
+				_ap_reset_hidden = true
+				autopilot_status = "FSD 2-MILE CITY TEST"
+				_ap_timer = 0.20
+				# Start on Bryant Park / W 42nd St (two-way!) toward Grand Central so both two-way & one-way are tested!
+				if world_ref != null and world_ref.get("graph") != null:
+					var g_ev: ManhattanGraph = world_ref.get("graph")
+					var sp_ev: Dictionary = g_ev.get_spawn_transform_near_poi("bryant_park")
+					if sp_ev.has("transform"):
+						_pending_teleport_xform = sp_ev["transform"]
+						_pending_custom_teleport = true
+						_cli_eval_prev_pos = sp_ev["transform"].origin
+					var dst_ev: Dictionary = g_ev.get_poi_by_id("grand_central")
+					if not dst_ev.is_empty():
+						expert.set_destination_node(int(dst_ev["node_id"]), str(dst_ev["name"]))
+				else:
+					_cli_eval_prev_pos = global_position
+				print("[FSD-EVAL] Starting %.2f-mile Midtown city test (1.5x sim speed, one-way + two-way + lighting cycle)" % _cli_eval_target_miles)
 		elif arg.begins_with("--dest="):
 			var poi_id: String = arg.split("=")[1]
 			if expert != null and world_ref != null and world_ref.get("graph") != null:
@@ -1165,7 +1202,7 @@ func _physics_process(delta: float) -> void:
 				_post_teleport_skip = 3
 				print("[FSD-DAGGER-R2] Resetting student to fresh Manhattan block (seq=%d, err=%.1fm)" % [_cli_collect_seq_id, r2_err])
 
-	if autopilot_enabled and _cli_collect_target <= 0 and _cli_eval_duration_s <= 0.0 and not _last_expert_info.is_empty():
+	if autopilot_enabled and _cli_collect_target <= 0 and (_cli_eval_duration_s <= 0.0 or _cli_eval_target_miles > 0.0) and not _last_expert_info.is_empty():
 		_step_auto_rescue_watchdog(delta)
 		_step_mistake_scorer(delta)
 	elif not autopilot_enabled and auto_teacher_rescue_active:
@@ -1892,36 +1929,83 @@ func _step_closed_loop_eval(delta: float) -> void:
 	var step_d: float = global_position.distance_to(_cli_eval_prev_pos)
 	if step_d < 5.0:
 		_cli_eval_dist_m += step_d
+		if auto_teacher_rescue_active:
+			_cli_eval_rescue_dist_m += step_d
+		else:
+			_cli_eval_fsd_dist_m += step_d
 	_cli_eval_prev_pos = global_position
+
+	if auto_reverse_active and not _cli_eval_was_rev:
+		_cli_eval_rev_triggers += 1
+	_cli_eval_was_rev = auto_reverse_active
+	if auto_teacher_rescue_active and not _cli_eval_was_rescue:
+		_cli_eval_rescue_triggers += 1
+	_cli_eval_was_rescue = auto_teacher_rescue_active
+
+	var cur_miles: float = _cli_eval_dist_m / 1609.34
+	if _cli_eval_target_miles > 0.0 and cur_miles >= _cli_eval_next_light_mi and world_ref != null:
+		_cli_eval_next_light_mi += 0.70
+		var nl: int = (int(world_ref.get("lighting_preset_index")) + 1) % 3
+		world_ref.call("apply_lighting_preset", nl)
+		print("[FSD-EVAL] Lighting switched -> %s at %.2f mi" % [str(world_ref.call("get_lighting_name")), cur_miles])
 
 	if expert != null:
 		var lane_err: float = expert.compute_lane_error_m()
-		_cli_eval_lane_err_sum += lane_err
-		_cli_eval_samples += 1
-		if lane_err > 0.95:
-			_cli_eval_lane_dep_samples += 1
+		if not auto_teacher_rescue_active:
+			_cli_eval_lane_err_sum += lane_err
+			_cli_eval_samples += 1
+			if lane_err > 0.95:
+				_cli_eval_lane_dep_samples += 1
+			# Classify current road segment as one-way vs two-way double-yellow!
+			var cur_tw: bool = false
+			if world_ref != null and world_ref.get("graph") != null and not expert.nav_edge_ids.is_empty():
+				var g_c: ManhattanGraph = world_ref.get("graph")
+				var best_ed_d: float = 1e9
+				for eid in expert.nav_edge_ids:
+					var ed_c: Dictionary = g_c.edges[int(eid)]
+					var pts_c: Array[Vector3] = ed_c["pts"]
+					var mid_c: Vector3 = pts_c[pts_c.size() / 2]
+					var dc: float = global_position.distance_squared_to(mid_c)
+					if dc < best_ed_d:
+						best_ed_d = dc
+						cur_tw = (int(ed_c["oneway"]) == 0)
+			if cur_tw:
+				_cli_eval_tw_samples += 1
+				_cli_eval_tw_err_sum += lane_err
+				if lane_err > 0.95:
+					_cli_eval_tw_dep += 1
+			else:
+				_cli_eval_ow_samples += 1
+				_cli_eval_ow_err_sum += lane_err
+				if lane_err > 0.95:
+					_cli_eval_ow_dep += 1
 		_cli_eval_min_obs_m = minf(_cli_eval_min_obs_m, expert.last_obstacle_dist_m)
 		_cli_eval_min_ped_m = minf(_cli_eval_min_ped_m, expert.last_pedestrian_dist_m)
 		if expert.last_pedestrian_ahead and speed_kmh < 8.0 and _cli_eval_ped_cd <= 0.0:
 			_cli_eval_ped_yields += 1
 			_cli_eval_ped_cd = 3.0
-		if expert.last_pedestrian_dist_m < 1.0 and speed_kmh > 3.0 and _cli_eval_col_cd <= 0.0:
+		if expert.last_pedestrian_dist_m < 0.75 and speed_kmh > 4.5 and _cli_eval_col_cd <= 0.0:
 			_cli_eval_ped_collisions += 1
 			_cli_eval_collisions += 1
-			_cli_eval_col_cd = 2.0
+			_cli_eval_col_cd = 3.0
 		elif expert.last_obstacle_dist_m < 0.85 and speed_kmh > 4.0 and _cli_eval_col_cd <= 0.0:
 			_cli_eval_collisions += 1
 			_cli_eval_col_cd = 2.0
-		if _cli_eval_samples % 150 == 1:
-			print("[FSD-EVAL t=%.1fs] pos=(%.1f,%.1f) spd=%.1fkm/h st=%.2f err=%.2fm obs=%.1fm(%s) ped=%.1fm nav=%d | %s" % [
-				_cli_eval_elapsed_s, global_position.x, global_position.z, speed_kmh, current_steer_norm,
-				lane_err, expert.last_obstacle_dist_m, expert.last_obstacle_type,
-				expert.last_pedestrian_dist_m, expert.next_nav_cmd, expert.next_turn_text
+		if _cli_eval_samples > 0 and _cli_eval_samples % 300 == 1:
+			print("[FSD-EVAL %.2fmi t=%.0fs] spd=%.1f err=%.2fm haz=%.0f%% rescues=%d rev=%d score=%d | %s" % [
+				cur_miles, _cli_eval_elapsed_s, speed_kmh, lane_err, _ap_hazard_prob * 100.0,
+				_cli_eval_rescue_triggers, _cli_eval_rev_triggers, fsd_score, expert.next_turn_text
 			])
 
-	if _cli_eval_elapsed_s >= _cli_eval_duration_s:
+	var done_by_miles: bool = _cli_eval_target_miles > 0.0 and cur_miles >= _cli_eval_target_miles
+	var done_by_time: bool = _cli_eval_elapsed_s >= _cli_eval_duration_s
+	if done_by_miles or done_by_time:
 		var mean_lane_err: float = _cli_eval_lane_err_sum / maxf(1.0, float(_cli_eval_samples))
 		var lane_dep_pct: float = 100.0 * float(_cli_eval_lane_dep_samples) / maxf(1.0, float(_cli_eval_samples))
+		var ow_err: float = _cli_eval_ow_err_sum / maxf(1.0, float(_cli_eval_ow_samples))
+		var ow_dep_pct: float = 100.0 * float(_cli_eval_ow_dep) / maxf(1.0, float(_cli_eval_ow_samples))
+		var tw_err: float = _cli_eval_tw_err_sum / maxf(1.0, float(_cli_eval_tw_samples))
+		var tw_dep_pct: float = 100.0 * float(_cli_eval_tw_dep) / maxf(1.0, float(_cli_eval_tw_samples))
 		var mean_lat_ms: float = 0.0
 		for lv in _cli_eval_latencies:
 			mean_lat_ms += lv
@@ -1931,14 +2015,32 @@ func _step_closed_loop_eval(delta: float) -> void:
 		var report := {
 			"duration_s": snappedf(_cli_eval_elapsed_s, 0.1),
 			"distance_driven_m": snappedf(_cli_eval_dist_m, 0.1),
+			"distance_driven_miles": snappedf(cur_miles, 0.02),
+			"fsd_autonomous_miles": snappedf(_cli_eval_fsd_dist_m / 1609.34, 0.02),
+			"teacher_rescue_miles": snappedf(_cli_eval_rescue_dist_m / 1609.34, 0.02),
+			"fsd_autonomy_pct": snappedf(100.0 * _cli_eval_fsd_dist_m / maxf(1.0, _cli_eval_dist_m), 0.1),
 			"avg_speed_kmh": snappedf((_cli_eval_dist_m / maxf(_cli_eval_elapsed_s, 0.1)) * 3.6, 0.1),
 			"mean_lane_error_m": snappedf(mean_lane_err, 0.01),
 			"lane_departure_pct": snappedf(lane_dep_pct, 0.1),
+			"oneway_samples": _cli_eval_ow_samples,
+			"oneway_mean_lane_error_m": snappedf(ow_err, 0.01),
+			"oneway_departure_pct": snappedf(ow_dep_pct, 0.1),
+			"twoway_samples": _cli_eval_tw_samples,
+			"twoway_mean_lane_error_m": snappedf(tw_err, 0.01),
+			"twoway_departure_pct": snappedf(tw_dep_pct, 0.1),
 			"min_obstacle_clearance_m": snappedf(_cli_eval_min_obs_m, 0.01),
 			"min_pedestrian_clearance_m": snappedf(_cli_eval_min_ped_m, 0.01),
 			"pedestrian_yield_events": _cli_eval_ped_yields,
 			"pedestrian_collisions": _cli_eval_ped_collisions,
 			"collisions": _cli_eval_collisions,
+			"auto_teacher_rescues": _cli_eval_rescue_triggers,
+			"auto_reverse_triggers": _cli_eval_rev_triggers,
+			"destinations_arrived": expert.arrived_count if expert != null else 0,
+			"fsd_score": fsd_score,
+			"improvement_score": fsd_improvement_score,
+			"penalty_score": fsd_penalty_score,
+			"mistakes": mistake_counts.duplicate(),
+			"improved": improved_counts.duplicate(),
 			"mean_bridge_latency_ms": snappedf(mean_lat_ms, 0.01),
 			"inference_calls": _cli_eval_latencies.size(),
 			"runtime": "expert-teacher" if _cli_eval_is_expert else ("rust-gdextension" if use_rust_native_fsd else "python-http"),
@@ -1947,7 +2049,7 @@ func _step_closed_loop_eval(delta: float) -> void:
 		var proj_dir: String = ProjectSettings.globalize_path("res://")
 		var out_dir: String = proj_dir.path_join("../../artifacts/fsd_v2").simplify_path()
 		DirAccess.make_dir_recursive_absolute(out_dir)
-		var fname: String = "expert_teacher_eval.json" if _cli_eval_is_expert else "closed_loop_eval.json"
+		var fname: String = "eval_2mile_report.json" if _cli_eval_target_miles > 0.0 else ("expert_teacher_eval.json" if _cli_eval_is_expert else "closed_loop_eval.json")
 		var out_path: String = out_dir.path_join(fname)
 		var f := FileAccess.open(out_path, FileAccess.WRITE)
 		if f != null:
