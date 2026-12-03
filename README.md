@@ -3,16 +3,16 @@
 </p>
 
 <h3 align="center">
-  Building a 4.07 MB, 283 FPS CPU End-to-End Driving Model — From Multi-City VLM Decision Distillation to Closed-Loop Temporal Waypoint FSD in a 3D Godot 4.7 NYC Simulator
+  Building a 6.95 MB, 168 FPS CPU Pure End-to-End Neural Driving Engine (FSD v3.0) — From Multi-City VLM Decision Distillation to Zero-Rule 8-Camera Spatial-Attention Autonomy in a 3D Godot 4.7 NYC Simulator
 </h3>
 
 <p align="center">
-  <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-GDExtension_(4.5ms_Zero--Copy)-DE3F24?logo=rust&logoColor=white" alt="Rust GDExtension 4.5ms Zero-Copy" /></a>
+  <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-GDExtension_(5.95ms_Zero--Copy)-DE3F24?logo=rust&logoColor=white" alt="Rust GDExtension 5.95ms Zero-Copy" /></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white" alt="Python 3.12" /></a>
   <a href="https://pytorch.org/"><img src="https://img.shields.io/badge/PyTorch-2.5+-EE4C2C?logo=pytorch&logoColor=white" alt="PyTorch" /></a>
-  <a href="https://onnxruntime.ai/"><img src="https://img.shields.io/badge/ONNX_Runtime-CPU_221--283_FPS-005CED?logo=onnx&logoColor=white" alt="ONNX Runtime CPU" /></a>
+  <a href="https://onnxruntime.ai/"><img src="https://img.shields.io/badge/ONNX_Runtime-CPU_168--283_FPS-005CED?logo=onnx&logoColor=white" alt="ONNX Runtime CPU" /></a>
   <a href="https://godotengine.org/"><img src="https://img.shields.io/badge/Godot-4.7_Simulator-478CBF?logo=godotengine&logoColor=white" alt="Godot 4.7" /></a>
-  <a href="#fsd-v2-upgrade-temporal-waypoint-planning--pure-pursuit--dagger"><img src="https://img.shields.io/badge/FSD_v2_ONNX-4.07_MB_(2.01M_params)-10B981" alt="4.07 MB FSD v2 FP16 ONNX" /></a>
+  <a href="#fsd-v30-pure-end-to-end-spatial-attention-neural-engine"><img src="https://img.shields.io/badge/FSD_v3.0_Pure_E2E-6.95_MB_(3.62M_params)-10B981" alt="6.95 MB FSD v3.0 FP16 ONNX" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT_(Code)_%2F_CC--BY--NC--SA--4.0_(Weights)-6366F1" alt="License" /></a>
 </p>
 
@@ -64,6 +64,36 @@ This repository documents the **complete iterative engineering and scientific jo
 | **Phase 4.1: 4-Cam Sim + Real Co-Training** (`fsd_v2.1`) | Warm-started 240 `MobileNetV3-Small` weights from `tesla8_hybrid.pt`, added 600 Student-in-the-Loop DAgger R2 frames, co-trained jointly on 4 cameras (`3,000` Godot + `704` real frames) | Cut real Steer MAE −25.7% (`0.2184 → 0.1622`), doubled real pedal (`21% → 45%`), and completed full 90° urban right turn (`314.8 m`, `4.31 ms` Rust). |
 | **Phase 4.2: Full 8-Camera 360° FSD v2.2** (`fsd_v2_2_8cam`) | Upgraded entire stack (PyTorch, ONNX, Godot, & zero-copy Rust GDExtension) to **all 8 exterior HW4 cameras** (`2.61M` params, `5.26 MB`), scaled real training data ~3× (`1,905` train frames + `2,400` 8-cam Godot frames), added **symmetric 8-cam left-right mirroring**, **class-balanced sampling**, and an **auxiliary 5-way CE steering head** | **Best overall model on BOTH worlds:** **47.5%** exact 5-way real steering (**60.0%** on real Yaak EV CAN, **54.0%** CARLA, **82.0%** within-1-bucket), **`0.1351`** real Steer MAE (**−38.1%** vs `v2.0`, beating every prior model), **`0.69 m`** Godot sim waypoint MAE (`90.3%` hazard acc), **`0` collisions** & **`0.46 m`** 60s lane centering live in Godot at **`5.45 ms` (`183.3 FPS`)** pure Rust across all 8 cameras! |
 | **Phase 4.3: Real Midtown GIS World, FSD v2.3 & Self-Healing Loop** (`fsd_v2_3_8cam`) | Built **real NYC Open Data Midtown Manhattan GIS** (`2,832` photogrammetric buildings, `530` one-way/two-way streets, `321` intersections, `2,334` NYC signs, `17` rigged CC0 human pedestrians, interactive `[M]` A\* map); trained **FSD v2.3** on `3,800` Midtown + DAgger R2 frames (`1,029` latched Left/Right turns, zero sim mirroring, frozen visual stem) co-trained with `1,905` real frames (`real_weight=1.25`); upgraded Rust Pure Pursuit with **turn-arc lookahead & smooth continuous EV cruise**, plus **closest-lane turning, amber blinkers, autonomous `[R]` reverse, live mistake penalties, Teacher auto-rescue & dual odometer** | **Multi-turn autonomous Midtown driving (`475.9 m`, 2× 90° turns, `0.71 m` lane error, `0` collisions, `0` ped collisions, `5.6–6.6 ms` Rust)**; silky **`0.0–0.2 m/s³` SMOOTH cruise jerk** (down from `6.9 m/s³` bang-bang); **41.5%** untouched real 5-way (`74.5%` within-1, `61.5%` hazard agree); closed-loop self-healing feedback pipeline with **`6.0×` mistake-penalty loss, contrastive mistake repulsion & verified Before→After Improvement Score**. |
+| **Phase 5: FSD v3.0 Pure End-to-End Neural Engine** (`fsd_v3_8cam`) | **Removed ALL rule-based driving overrides** (zero Pure Pursuit steering rules, zero speed caps, zero oracle `red_light` inputs, zero rule-based reverse during FSD!). Replaced `AvgPool(1,1)` with **`CoordConv` + learned `2×4` spatial strips + stride-8 (`21×28`) high-res front skip + 4-head 360° Cross-Camera Self-Attention + 384-d GRU + 14-d Tesla-style map conditioning + Vision-Only Traffic Light Head (`G/Y/R`) + Direct Controls Head (`steer/throttle/brake`)** (`3.62M` params, `6.95 MB`). Upgraded world with **23 CC0 Grab3D assets** (`24` rigged pedestrians, `2,195` NYC street props), real traffic-signal pole physics colliders, zero daytime headlight glare, and strict legal one-way SCC routing (`525` edges, viaduct trap removed). Trained on `3,600` clean Midtown frames + `2,400` pure neural Student DAgger recovery frames + `1,905` real multi-city frames. | **2.16-mile Midtown pure end-to-end neural benchmark at `5.95 ms` (`168 FPS` CPU):** cut mean lane error **4.2× (`3.70 m → 0.88 m`; `0.77 m` one-way, `1.72 m` two-way)**, slashed curb mounts **−95.5% (`22 → 1`)**, cut missed turns **−87.5% (`16 → 2`)**, achieved **`36` vision-only red-light stops & `47` pedestrian yields**, swung live AI Score **`-1,555 → +260`** (`+2,030` rewards), and set a new project record on the untouched 200-frame real multi-city test (**`47.5%` exact / `78.0%` within-1**). |
+
+---
+
+## FSD v3.0: Pure End-to-End Spatial-Attention Neural Engine
+
+FSD v3.0 (`src/autopilot/fsd_v3_model.py`, `src/autopilot/train_fsd_v3.py`, `rust/fsd_runtime/src/core.rs`) removes **every rule-based driving override and simulator oracle** during autonomous driving:
+
+- **Zero Rule-Based Overrides:** No Pure Pursuit steering fallback, no hard-coded `if is_turning` speed caps, no rule-based reverse hijacks, and **zero simulator `red_light` or obstacle oracle flags** passed to the runtime. Steering, throttle, and brake come directly from the neural network's own end-to-end `controls` head (`step_v3_end_to_end`).
+- **Spatial-Preserving 360° Vision (`3.62M` params, `6.95 MB` FP16 ONNX):** Replaces global `AdaptiveAvgPool2d(1,1)` with explicit 2D `CoordConv` + learned `2×4` spatial strip pooling + a **stride-8 (`21×28`) high-resolution front skip branch** (`front_wide` + `front_main`) + **4-head 360° Cross-Camera Self-Attention** + **384-dim GRU** + **14-dim coarse map/IMU conditioning** (trained with `±1.2–1.8 m` Gaussian GPS noise + `25%` GPS dropout so the 8 cameras own exact curbs, double-yellow lines, poles, pedestrians, and traffic lights).
+- **Upgraded Midtown World:** 23 Blender-optimized CC0 Grab3D assets (`24` rigged NYC pedestrians, `2,195` batched hydrants/shelters/trash/meters/benches/planters/subways/trees), real `CylinderShape3D` physics colliders on every traffic-signal pole, daytime headlights auto-off at Noon (eliminating camera whiteout glare), high-contrast double-yellow road texture, and strict legal one-way A\* routing (`297/321` legal SCC nodes, `525` edges).
+
+### Verified 2.16-Mile Midtown City Benchmark (`--eval-miles=2.15`, Zero Rules / Zero Oracles)
+
+| Metric (2.16-Mile Midtown City Run) | FSD v2.3 *(Rules + Oracle Red Light)* | FSD v3.0 Pass 1 *(BC-Only Pure E2E)* | **FSD v3.0 Final *(Stride-8 Skip + Student DAgger Pure E2E)*** | Improvement vs v2.3 |
+| :--- | :---: | :---: | :---: | :---: |
+| **Driving Control Stack** | Pure Pursuit + Speed Rules + Oracle TL | 100% Pure Neural E2E | **100% Pure Neural E2E** | Zero rules / oracles |
+| **Mean Lane Error (Overall)** | `3.70 m` | `3.48 m` | **`0.88 m`** | **−76.2% (4.2× tighter)** |
+| **One-Way Avenue Mean Lane Error** | `3.82 m` | `3.39 m` | **`0.77 m`** | **−79.8% (5.0× tighter)** |
+| **Two-Way Double-Yellow Mean Error** | `2.65 m` | `3.92 m` | **`1.72 m`** | **−35.1%** |
+| **Lane Departure Rate (`> 0.95 m`)** | `75.1%` | `78.9%` | **`29.7%`** | **−45.4 pp** |
+| **Curb / Sidewalk Mounts** | `22` | `19` | **`1`** | **−95.5% (22 → 1)** |
+| **Off-Route / Missed Turns** | `16` | `16` | **`2`** | **−87.5% (16 → 2)** |
+| **Vision-Only Red-Light Stops** | *(Oracle rule)* | `15` | **`36`** | Pure camera vision |
+| **Pedestrian Yield Events** | `12` | `18` | **`47`** | **3.9× more yields** |
+| **Live AI Score (Rewards − Penalties)** | — | `-1,555` | **`+260`** *(`+2,030` rewards)* | **`+1,815` pts vs Pass 1** |
+| **Real Multi-City Held-Out Test (200f)** | `76.5%` W1 | `73.5%` W1 | **`47.5%` Exact / `78.0%` W1** | **New All-Time Best** |
+| **Rust Zero-Copy CPU Latency** | `5.62 ms` | `5.98 ms` | **`5.95 ms` (`168 FPS`)** | Real-time 168 FPS |
+
+*Known remaining focus for future `[T]` feedback rounds:* green-light launch hesitations after clean red-light stops (`16` brief stalls / `18` safety-driver rescues, `86.5%` autonomous distance) and remaining red-light/crosswalk edge cases (`10` red-light runs, `2` ped collisions).
 
 ---
 

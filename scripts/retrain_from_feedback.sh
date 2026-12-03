@@ -3,51 +3,40 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-echo "=== FSD v2.3 Closed-Loop Feedback Fine-Tune (Sanitized & Backup-Protected) ==="
+echo "=== Tesla FSD v3.0 Pure End-to-End Neural Feedback Retrain (Sanitized & Backup-Protected) ==="
 echo "Auto-includes (Group-Budgeted Sampler):"
-echo "  - Midtown Manhattan base + DAgger R2 (65% guaranteed epoch budget)"
-echo "  - Sanitized Bug Reports & Rescues    (22% budget, <=2.2m on-road hygiene filter)"
-echo "  - Sanitized Live Feedback Stream     (13% budget, <=2.2m on-road hygiene filter)"
-echo "  - 1,905 Real Multi-City              (real_weight = 1.25)"
+echo "  - Clean Midtown Manhattan v3.0 base   (65% guaranteed epoch budget)"
+echo "  - Sanitized Bug Reports & Rescues     (22% budget, <=2.2m on-road hygiene filter)"
+echo "  - Sanitized Live Feedback Stream      (13% budget, <=2.2m on-road hygiene filter)"
+echo "  - 1,905+ Real Multi-City Co-Training  (real_weight = 0.85)"
 echo ""
 
-# Always snapshot the previous known-good model before overwriting!
-BACKUP_DIR="artifacts/fsd_v2/backups/prev_good"
-mkdir -p "$BACKUP_DIR"
-for f in \
-  artifacts/fsd_v2/tesla_fsd_v2_3_8cam_fp16.onnx \
-  artifacts/fsd_v2/tesla_fsd_v2_3_8cam_fp32.onnx \
-  artifacts/fsd_v2/tesla_fsd_v2_3_8cam.pt \
-  artifacts/fsd_v2/tesla_fsd_v2_3_8cam_report.json; do
-  if [[ -f "$f" ]]; then
-    cp -f "$f" "$BACKUP_DIR/$(basename "$f")"
-  fi
-done
-echo "[Backup] Saved previous model snapshot to $BACKUP_DIR (run scripts/rollback_fsd_model.sh to revert anytime)"
-echo ""
-
-WARM_START="artifacts/fsd_v2/tesla_fsd_v2_3_8cam.pt"
-LR="1.2e-4"
-if [[ ! -f "$WARM_START" ]]; then
-  WARM_START="artifacts/fsd_v2/tesla_fsd_v2_2_8cam_best.pt"
-  LR="2.2e-4"
-  echo "[Warm-Start] Starting fresh v2.3 training from clean base checkpoint: $WARM_START (lr=$LR)"
+EXTRA_ARGS=()
+if [[ -f data/godot_fsd_v3_dagger/manifest.jsonl ]]; then
+  EXTRA_ARGS+=(data/godot_fsd_v3_dagger/manifest.jsonl)
+fi
+if [[ -f data/fsd_bug_reports/manifest.jsonl ]]; then
+  EXTRA_ARGS+=(data/fsd_bug_reports/manifest.jsonl)
+fi
+if [[ -f data/fsd_live_feedback/manifest.jsonl ]]; then
+  EXTRA_ARGS+=(data/fsd_live_feedback/manifest.jsonl)
 fi
 
-MANIFESTS=(data/godot_fsd_v2_3_midtown/manifest.jsonl)
-if [[ -f data/godot_fsd_v2_3_r2/manifest.jsonl ]]; then
-  MANIFESTS+=(data/godot_fsd_v2_3_r2/manifest.jsonl)
-fi
-if [[ -f data/godot_fsd_v2_3_twoway/manifest.jsonl ]]; then
-  MANIFESTS+=(data/godot_fsd_v2_3_twoway/manifest.jsonl)
+INIT_ARGS=()
+LR="1.6e-4"
+if [[ -f artifacts/fsd_v3/tesla_fsd_v3_8cam.pt ]]; then
+  INIT_ARGS=(--init-weights artifacts/fsd_v3/tesla_fsd_v3_8cam.pt)
+else
+  LR="3.5e-4"
 fi
 
-uv run python -u -m autopilot.train_fsd_v2_3_manhattan \
-  --sim-manifests "${MANIFESTS[@]}" \
-  --warm-start "$WARM_START" \
-  --real-weight 1.25 \
+uv run python -u -m autopilot.train_fsd_v3 \
+  --sim-manifest data/godot_fsd_v3_midtown/manifest.jsonl \
+  ${EXTRA_ARGS:+--extra-manifests "${EXTRA_ARGS[@]}"} \
+  "${INIT_ARGS[@]}" \
+  --epochs "${1:-8}" \
   --lr "$LR" \
-  --epochs "${1:-6}" \
-  --freeze-stem 7 \
+  --freeze-stem 3 \
   --seq-len 4 \
-  --draws-per-epoch 960
+  --samples-per-epoch 1280 \
+  --real-weight 0.85

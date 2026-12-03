@@ -44,6 +44,8 @@ var needs_unstuck_teleport: bool = false
 # Pre-turn lane-change guidance from ManhattanGraph
 var nav_lane_changes: Array[Dictionary] = []
 var active_lane_change_dir: int = 0   # -1 = changing left, 0 = none, +1 = changing right
+var next_turn_dist_m: float = 60.0    # Exact map distance to upcoming Left/Right turn (for FSD v3.0!)
+var is_current_road_twoway: bool = false
 var front_close_blocked: bool = false
 var front_close_block_side: float = 0.0 # <0 = blocked left, >0 = blocked right
 
@@ -340,11 +342,15 @@ func _update_navigation_guidance() -> void:
 				active_turn = t
 				active_dist = arc_d
 
+	next_turn_dist_m = 60.0
 	if not active_turn.is_empty():
 		var tc: int = int(active_turn["cmd"])
 		var sname: String = str(active_turn["street_name"])
-		# Latch Left/Right command from 28m BEFORE intersection all the way THROUGH the turn!
-		if tc != 0 and active_dist <= 28.0:
+		if tc != 0:
+			next_turn_dist_m = clampf(active_dist, 0.0, 60.0)
+		# Latch Left/Right command from 38m BEFORE intersection all the way THROUGH the turn!
+		# Extra 10m lead gives FSD room to merge toward the closest turn lane & slow to ~16 km/h smoothly.
+		if tc != 0 and active_dist <= 38.0:
 			chosen_cmd = tc
 		if tc < 0:
 			turn_str = "← Turn Left onto %s (%.0fm)" % [sname, active_dist] if active_dist > 12.0 else "← TURNING LEFT onto %s" % sname
@@ -682,21 +688,47 @@ func step_expert(delta: float, apply_dagger_noise: bool = false) -> Dictionary:
 		elif u_spd < -0.05:
 			clean_brk = clampf((-u_spd - 0.05) * 0.60, 0.0, 0.85)
 
-	# 4. Optional DAgger perturbation
+	# 4. Gentle, realistic DAgger lane-offset perturbation (NEVER violently yanks car sideways or crosses double-yellow!)
 	var act_steer: float = clean_steer
 	is_perturbing = false
-	if apply_dagger_noise and dagger_noise_enabled and curve_lat < 1.5 and not red_stop and not ped_ahead and obs_dist > 15.0 and fwd_speed > 3.5:
+	if apply_dagger_noise and dagger_noise_enabled and curve_lat < 1.0 and next_nav_cmd == 0 and lane_err < 0.30 and not red_stop and not ped_ahead and obs_dist > 16.0 and fwd_speed > 5.0:
 		if _noise_timer > 0.0:
 			_noise_timer -= delta
-			act_steer = clampf(clean_steer + _noise_steer, -0.75, 0.75)
+			act_steer = clampf(clean_steer + _noise_steer, -0.35, 0.35)
 			is_perturbing = true
 		else:
 			_noise_cd -= delta
 			if _noise_cd <= 0.0:
-				_noise_cd = _rng.randf_range(2.2, 4.0)
-				_noise_timer = _rng.randf_range(0.32, 0.55)
-				var sign_dir: float = -1.0 if _rng.randf() < 0.5 else 1.0
-				_noise_steer = sign_dir * _rng.randf_range(0.24, 0.46)
+				_noise_cd = _rng.randf_range(7.0, 11.0)
+				_noise_timer = _rng.randf_range(0.20, 0.32)
+				# On two-way streets, NEVER drift left into oncoming traffic across the double-yellow line!
+				var sign_dir: float = 1.0 if is_current_road_twoway else (-1.0 if _rng.randf() < 0.5 else 1.0)
+				_noise_steer = sign_dir * _rng.randf_range(0.08, 0.14)
+
+	# Classify current route segment one-way vs two-way (standard map metadata for FSD v3.0!)
+	is_current_road_twoway = false
+	if graph != null and graph.loaded and not nav_edge_ids.is_empty():
+		var best_ed_d: float = 1e9
+		for eid in nav_edge_ids:
+			var ed_c: Dictionary = graph.edges[int(eid)]
+			var pts_c: Array[Vector3] = ed_c["pts"]
+			var mid_c: Vector3 = pts_c[pts_c.size() / 2]
+			var dc: float = car.global_position.distance_squared_to(mid_c)
+			if dc < best_ed_d:
+				best_ed_d = dc
+				is_current_road_twoway = (int(ed_c["oneway"]) == 0)
+
+	# Ground-truth upcoming traffic signal state (0=green/none, 1=yellow, 2=red) for v3.0 vision training
+	var tl_state: int = 0
+	if world_ref != null and world_ref.has_method("get_upcoming_signal_state"):
+		var f_tl: Vector3 = car.global_transform.basis.z
+		f_tl.y = 0.0
+		if f_tl.length() > 0.1:
+			tl_state = int(world_ref.get_upcoming_signal_state(car.global_position, f_tl.normalized()))
+
+	# Coarse ego-frame map lookahead points at ~10m (wps[3]) and ~25m (wps[6])
+	var gps_10m: Vector2 = wps[3] if wps.size() > 3 else Vector2(0.0, 10.0)
+	var gps_25m: Vector2 = wps[6] if wps.size() > 6 else Vector2(0.0, 25.0)
 
 	return {
 		"act_steer": act_steer,
@@ -708,11 +740,17 @@ func step_expert(delta: float, apply_dagger_noise: bool = false) -> Dictionary:
 		"target_speed_mps": target_mps,
 		"hazard": hazard,
 		"red_light": red_stop,
+		"traffic_light_state": tl_state,
 		"pedestrian_ahead": ped_ahead,
 		"pedestrian_dist_m": snappedf(ped_dist, 0.1),
 		"obstacle_type": obs_type,
 		"lane_idx": lane_idx,
 		"nav_cmd": next_nav_cmd,
+		"dist_to_turn_m": snappedf(next_turn_dist_m, 0.1),
+		"lane_change_dir": active_lane_change_dir,
+		"is_two_way": is_current_road_twoway,
+		"gps_10m": [snappedf(gps_10m.x, 0.01), snappedf(gps_10m.y, 0.01)],
+		"gps_25m": [snappedf(gps_25m.x, 0.01), snappedf(gps_25m.y, 0.01)],
 		"waypoints_ego": wps,
 		"lane_error_m": lane_err,
 		"is_perturbing": is_perturbing,

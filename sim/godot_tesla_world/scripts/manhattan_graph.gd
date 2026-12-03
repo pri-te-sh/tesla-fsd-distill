@@ -411,6 +411,37 @@ func get_spawn_transform_near_poi(poi_id: String = "rockefeller") -> Dictionary:
 	}
 
 
+func get_spawn_transform_for_route(start_poi_id: String, dst_poi_id: String, lane_idx: int = 0) -> Dictionary:
+	## Spawn the Tesla facing EXACTLY along the first legal A* edge from start_poi -> dst_poi (ZERO 180-deg U-turns!)
+	var spoi: Dictionary = get_poi_by_id(start_poi_id)
+	var dpoi: Dictionary = get_poi_by_id(dst_poi_id)
+	var s_nid: int = int(spoi.get("node_id", 0))
+	var d_nid: int = int(dpoi.get("node_id", 0))
+	if s_nid == d_nid:
+		return get_spawn_transform_near_poi(start_poi_id)
+	var route: Dictionary = compute_route(s_nid, d_nid, lane_idx)
+	if route.is_empty() or route.get("segments", []).is_empty():
+		return get_spawn_transform_near_poi(start_poi_id)
+	var seg0: Dictionary = route["segments"][0]
+	var p_u: Vector3 = seg0["p_u"]
+	var d: Vector3 = seg0["dir"]
+	var r: Vector3 = seg0["right"]
+	var seg_len: float = float(seg0["len"])
+	var off_s: float = float(seg0["off_start"])
+	var start_s: float = minf(14.0, seg_len * 0.25)
+	var spawn_pos: Vector3 = p_u + d * start_s + r * off_s
+	spawn_pos.y = 0.48
+	var yaw: float = atan2(d.x, d.z)
+	return {
+		"transform": Transform3D(Basis(Vector3.UP, yaw), spawn_pos),
+		"node_id": int(seg0["u"]),
+		"next_node_id": int(seg0["v"]),
+		"edge_idx": int(seg0["edge_idx"]),
+		"dst_node_id": d_nid,
+		"dst_name": str(dpoi.get("name", dst_poi_id)),
+	}
+
+
 func _lane_offset_for_edge(ed: Dictionary, lane_idx: int = 0) -> float:
 	## Exact painted-lane centers matching road_4lane_albedo.png (two-way) and road_oneway_albedo.png (one-way)!
 	var w: float = float(ed["width_m"])

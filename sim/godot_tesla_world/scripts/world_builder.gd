@@ -739,6 +739,20 @@ func _build_signal_gantries() -> void:
 		emit_post.call(npos + ave_d * r - st_d * r, yaw_face_east, false)
 
 	_add_sign_multimesh("Sig_Poles", _signal_pole_mesh, _pole_mat, pole_xfs)
+	# Add real physical cylinder colliders to every NYC traffic-signal pole so vehicles cannot ghost through poles!
+	var sig_col_body := StaticBody3D.new()
+	sig_col_body.name = "SignalPoleColliders"
+	sig_col_body.collision_layer = 1
+	sig_col_body.collision_mask = 1
+	var pole_cyl := CylinderShape3D.new()
+	pole_cyl.radius = 0.22
+	pole_cyl.height = 5.5
+	for pxf in pole_xfs:
+		var cs := CollisionShape3D.new()
+		cs.shape = pole_cyl
+		cs.position = Vector3(pxf.origin.x, 2.75, pxf.origin.z)
+		sig_col_body.add_child(cs)
+	add_child(sig_col_body)
 	_add_sign_multimesh("Sig_Arms", _signal_arm_mesh, _pole_mat, arm_xfs)
 	_add_sign_multimesh("Sig_Heads", _signal_head_mesh, _nyc_yellow_head_mat, head_xfs)
 	_add_sign_multimesh("Sig_Bezels", _unit_box_mesh, _pole_mat, bezel_xfs)
@@ -1148,7 +1162,7 @@ func can_pedestrian_cross_ew() -> bool:
 func should_stop_for_light(pos: Vector3, dir: Vector3) -> bool:
 	if is_green_for_dir(dir) or graph == null or not graph.loaded:
 		return false
-	var nid: int = graph.find_nearest_node(pos + dir * 14.0)
+	var nid: int = graph.find_nearest_node(pos + dir * 13.0, false)
 	if not bool(graph.nodes[nid]["signal"]):
 		return false
 	var inter: Vector3 = graph.nodes[nid]["pos"]
@@ -1156,19 +1170,49 @@ func should_stop_for_light(pos: Vector3, dir: Vector3) -> bool:
 	to_inter.y = 0.0
 	var fwd_dist: float = to_inter.dot(dir)
 	var lat_dist: float = absf(to_inter.cross(dir).y)
-	return fwd_dist > 11.0 and fwd_dist < 22.0 and lat_dist < 8.5
+	return fwd_dist > 6.8 and fwd_dist < 24.0 and lat_dist < 8.5
+
+
+func get_upcoming_signal_state(pos: Vector3, dir: Vector3) -> int:
+	## Ground-truth signal state for FSD v3.0 vision-only Traffic Light Head training:
+	## 0 = Green or no signal in stop zone, 1 = Yellow in stop zone, 2 = Red in stop zone!
+	if graph == null or not graph.loaded:
+		return 0
+	var nid: int = graph.find_nearest_node(pos + dir * 14.0, false)
+	if not bool(graph.nodes[nid]["signal"]):
+		return 0
+	var inter: Vector3 = graph.nodes[nid]["pos"]
+	var to_inter: Vector3 = inter - pos
+	to_inter.y = 0.0
+	var fwd_dist: float = to_inter.dot(dir)
+	var lat_dist: float = absf(to_inter.cross(dir).y)
+	if fwd_dist <= 6.8 or fwd_dist >= 26.0 or lat_dist >= 8.5:
+		return 0
+	var ave: bool = is_dir_avenue(dir)
+	if ave:
+		if signal_timer < 11.0:
+			return 0
+		elif signal_timer < 14.0:
+			return 1
+		return 2
+	else:
+		if signal_timer >= 14.0 and signal_timer < 25.0:
+			return 0
+		elif signal_timer >= 25.0:
+			return 1
+		return 2
 
 
 func is_running_red_light(pos: Vector3, dir: Vector3) -> bool:
 	## True ONLY when the signal for `dir` is SOLID RED (not green or yellow!) AND the car
-	## has actually crossed past the stop line into the intersection box (fwd_dist < 10.5m).
+	## has actually crossed past the crosswalk stop line into the intersection box (fwd_dist < 6.8m).
 	if graph == null or not graph.loaded:
 		return false
 	var ave: bool = is_dir_avenue(dir)
 	var is_solid_red: bool = (signal_timer >= 14.0) if ave else (signal_timer < 14.0)
 	if not is_solid_red:
 		return false
-	var nid: int = graph.find_nearest_node(pos + dir * 4.0)
+	var nid: int = graph.find_nearest_node(pos + dir * 3.0, false)
 	if not bool(graph.nodes[nid]["signal"]):
 		return false
 	var inter: Vector3 = graph.nodes[nid]["pos"]
@@ -1176,7 +1220,7 @@ func is_running_red_light(pos: Vector3, dir: Vector3) -> bool:
 	to_inter.y = 0.0
 	var fwd_dist: float = to_inter.dot(dir)
 	var lat_dist: float = absf(to_inter.cross(dir).y)
-	return fwd_dist > -3.5 and fwd_dist < 10.2 and lat_dist < 7.5
+	return fwd_dist > -3.5 and fwd_dist < 6.5 and lat_dist < 7.5
 
 
 func get_nearby_vehicle_count(pos: Vector3, radius: float = 55.0) -> int:
@@ -1405,20 +1449,23 @@ func apply_lighting_preset(idx: int) -> void:
 		env.fog_density = 0.00075
 	else:
 		night_mode = true
-		_sun_light.rotation_degrees = Vector3(-18.0, -35.0, 0.0)
-		_sun_light.light_color = Color(0.42, 0.54, 0.88)
-		_sun_light.light_energy = 0.38
-		_sky_mat.sky_top_color = Color(0.02, 0.035, 0.10)
-		_sky_mat.sky_horizon_color = Color(0.12, 0.14, 0.26)
-		_sky_mat.ground_bottom_color = Color(0.02, 0.025, 0.04)
-		_sky_mat.ground_horizon_color = Color(0.09, 0.11, 0.18)
-		env.ambient_light_energy = 0.34
+		# Realistic brightly-lit Midtown Manhattan nightlife (streetlamps + urban skyglow so all 8 FSD cams see curbs & peds!)
+		_sun_light.rotation_degrees = Vector3(-32.0, -35.0, 0.0)
+		_sun_light.light_color = Color(0.68, 0.76, 0.96)
+		_sun_light.light_energy = 0.78
+		_sky_mat.sky_top_color = Color(0.03, 0.05, 0.14)
+		_sky_mat.sky_horizon_color = Color(0.20, 0.24, 0.38)
+		_sky_mat.ground_bottom_color = Color(0.08, 0.09, 0.13)
+		_sky_mat.ground_horizon_color = Color(0.20, 0.22, 0.30)
+		env.ambient_light_energy = 0.62
 		env.fog_enabled = true
-		env.fog_light_color = Color(0.10, 0.12, 0.22)
-		env.fog_density = 0.0014
+		env.fog_light_color = Color(0.16, 0.19, 0.30)
+		env.fog_density = 0.00095
 
 	if _spire_mat != null:
 		_spire_mat.emission_energy_multiplier = 4.5 if night_mode else 1.4
+	if player_car != null and is_instance_valid(player_car) and player_car.has_method("set_headlights_mode"):
+		player_car.call("set_headlights_mode", idx)
 
 
 func _setup_environment() -> void:

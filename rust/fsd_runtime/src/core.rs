@@ -20,7 +20,9 @@ pub const CAM_PIXELS: usize = IMG_H * IMG_W;
 pub const CAM_FLOATS: usize = 3 * CAM_PIXELS;
 
 pub const EGO_DIM: usize = 6;
+pub const EGO_DIM_V3: usize = 14;
 pub const GRU_DIM: usize = 256;
+pub const GRU_DIM_V3: usize = 384;
 pub const NUM_WAYPOINTS: usize = 8;
 
 pub const WHEELBASE_M: f32 = 2.89;
@@ -41,7 +43,10 @@ pub struct FsdOutput {
     pub waypoints: [[f32; 2]; NUM_WAYPOINTS],
     pub target_speed_kmh: f32,
     pub hazard_prob: f32,
+    pub tl_probs: [f32; 3], // [green/clear, yellow, red] from vision-only neural head
+    pub tl_class: i32,      // 0=Green/Clear, 1=Yellow, 2=Red
     pub aux_ctrl: [f32; 3],
+    pub is_v3_e2e: bool,
     pub preprocess_ms: f32,
     pub inference_ms: f32,
     pub total_ms: f32,
@@ -51,11 +56,14 @@ pub struct FsdCore {
     _env: Environment,
     session: Session,
     num_cameras: usize,
+    ego_dim: usize,
+    gru_dim: usize,
+    is_v3: bool,
     model_name: String,
     provider_name: String,
     /// Pre-allocated reusable [1, num_cameras, 3, 168, 224] input buffer -> zero heap allocs per tick!
     img_buf: Vec<f32>,
-    /// Stateful [1, 256] GRU hidden memory carried across ticks.
+    /// Stateful [1, gru_dim] GRU hidden memory carried across ticks (256 for v2, 384 for v3).
     gru_hidden: Vec<f32>,
     /// Pre-computed u8 -> normalized f32 lookup tables per RGB channel (256 entries each).
     lut_r: [f32; 256],
@@ -146,7 +154,7 @@ impl FsdCore {
             .commit_from_file(path)
             .map_err(|e| format!("ort load error: {e}"))?;
 
-        // Auto-detect camera count (4 or 8) directly from ONNX input tensor shape [B, N, 3, 168, 224]!
+        // Auto-detect camera count (4 or 8), ego_dim (6 or 14), and gru_dim (256 or 384) directly from ONNX graph!
         let num_cameras = session
             .inputs()
             .first()
@@ -155,6 +163,23 @@ impl FsdCore {
             .filter(|&d| d == 4 || d == 8)
             .map(|d| d as usize)
             .unwrap_or(4);
+        let ego_dim = session
+            .inputs()
+            .get(1)
+            .and_then(|inp| inp.dtype().tensor_shape())
+            .and_then(|shape| shape.get(1).copied())
+            .filter(|&d| d == EGO_DIM as i64 || d == EGO_DIM_V3 as i64)
+            .map(|d| d as usize)
+            .unwrap_or(EGO_DIM);
+        let gru_dim = session
+            .inputs()
+            .get(2)
+            .and_then(|inp| inp.dtype().tensor_shape())
+            .and_then(|shape| shape.get(1).copied())
+            .filter(|&d| d == GRU_DIM as i64 || d == GRU_DIM_V3 as i64)
+            .map(|d| d as usize)
+            .unwrap_or(GRU_DIM);
+        let is_v3 = ego_dim == EGO_DIM_V3 && gru_dim == GRU_DIM_V3;
 
         let mut lut_r = [0.0f32; 256];
         let mut lut_g = [0.0f32; 256];
@@ -169,17 +194,20 @@ impl FsdCore {
         let model_name = path
             .file_name()
             .and_then(|s| s.to_str())
-            .unwrap_or("tesla_fsd_v2_2_8cam_fp16.onnx")
+            .unwrap_or("tesla_fsd_v3_8cam_fp16.onnx")
             .to_string();
 
         Ok(Self {
             _env: env,
             session,
             num_cameras,
+            ego_dim,
+            gru_dim,
+            is_v3,
             model_name,
             provider_name,
             img_buf: vec![0.0f32; num_cameras * CAM_FLOATS],
-            gru_hidden: vec![0.0f32; GRU_DIM],
+            gru_hidden: vec![0.0f32; gru_dim],
             lut_r,
             lut_g,
             lut_b,
@@ -188,6 +216,10 @@ impl FsdCore {
 
     pub fn num_cameras(&self) -> usize {
         self.num_cameras
+    }
+
+    pub fn is_v3(&self) -> bool {
+        self.is_v3
     }
 
     pub fn model_name(&self) -> &str {
@@ -333,13 +365,13 @@ impl FsdCore {
         let ld2 = (lat_right * lat_right + fwd_z * fwd_z).max(1.0);
         let mut kappa = (2.0 * lat_right) / ld2;
 
-        // During an active Left/Right turn command, check ONLY near-entry waypoints[1..=2] (5-8m)
-        // so we commit cleanly once the corner is right at our nose without cutting curbs 20m early!
+        // During an active Left/Right turn command, scan near-entry waypoints[1..=3] (5-11m)
+        // so we commit cleanly to 90° Manhattan corners even from multi-lane avenues without cutting curbs early!
         if nav_cmd != 0 {
             let nav_sign = if nav_cmd > 0 { 1.0f32 } else { -1.0f32 };
             let mut best_turn_kappa = 0.0f32;
             let mut max_aligned_lat = 0.0f32;
-            for wp in &waypoints[1..=2] {
+            for wp in &waypoints[1..=3] {
                 let aligned_lat = wp[0] * nav_sign;
                 if aligned_lat > max_aligned_lat {
                     max_aligned_lat = aligned_lat;
@@ -353,8 +385,8 @@ impl FsdCore {
                     }
                 }
             }
-            if max_aligned_lat > 1.35 && best_turn_kappa * nav_sign > kappa * nav_sign {
-                kappa = best_turn_kappa * 1.08;
+            if max_aligned_lat > 1.25 && best_turn_kappa * nav_sign > kappa * nav_sign {
+                kappa = best_turn_kappa * 1.12;
             }
         }
 
@@ -376,7 +408,7 @@ impl FsdCore {
         if red_light {
             eff_target = 0.0;
         } else if is_turning {
-            eff_target = eff_target.min(5.4);
+            eff_target = eff_target.min(4.6);
         }
         // Responsive vision-based pedestrian & obstacle hazard braking
         // (Clear Midtown road sits at 1-12% hazard; pedestrians/obstacles spike to 60-95%!)
@@ -528,7 +560,142 @@ impl FsdCore {
             waypoints,
             target_speed_kmh: (tgt_mps * 3.6 * 10.0).round() / 10.0,
             hazard_prob,
+            tl_probs: [1.0, 0.0, 0.0],
+            tl_class: 0,
             aux_ctrl,
+            is_v3_e2e: false,
+            preprocess_ms,
+            inference_ms,
+            total_ms,
+        })
+    }
+
+    #[inline]
+    fn softmax3(logits: [f32; 3]) -> [f32; 3] {
+        let m = logits[0].max(logits[1]).max(logits[2]);
+        let e0 = (logits[0] - m).exp();
+        let e1 = (logits[1] - m).exp();
+        let e2 = (logits[2] - m).exp();
+        let s = (e0 + e1 + e2).max(1e-7);
+        [e0 / s, e1 / s, e2 / s]
+    }
+
+    /// 100% Pure End-to-End Neural FSD v3.0 Step:
+    ///   - Inputs: 8 raw SubViewport RGB buffers + 14-dim Tesla-style map/IMU vector (ZERO oracle red_light/obstacle inputs!)
+    ///   - Outputs: Direct neural `controls = [steer, throttle, brake]`, vision-only `traffic_light_logits`,
+    ///     `hazard_prob`, `target_speed`, and `waypoints` (ribbon viz only).
+    ///   - ZERO rule-based driving overrides (no Pure Pursuit turn hacks, no speed caps, no simulator signal oracles)!
+    pub fn step_v3_e2e(
+        &mut self,
+        cams: &[&[u8]],
+        width: usize,
+        height: usize,
+        channels: usize,
+        ego_v3: &[f32; EGO_DIM_V3],
+    ) -> Result<FsdOutput, String> {
+        let t_all = Instant::now();
+        if !self.is_v3 {
+            return Err("Loaded ONNX model is not an FSD v3.0 (14-dim ego, 384-dim GRU) model".to_string());
+        }
+        if cams.len() != self.num_cameras {
+            return Err(format!(
+                "Camera count mismatch: got {} cameras, model expects {}",
+                cams.len(),
+                self.num_cameras
+            ));
+        }
+
+        for (i, raw) in cams.iter().enumerate() {
+            self.write_camera_plane(i, raw, width, height, channels)?;
+        }
+        let preprocess_ms = t_all.elapsed().as_secs_f32() * 1000.0;
+
+        let t_inf = Instant::now();
+        let img_tensor = TensorRef::from_array_view(
+            ([1usize, self.num_cameras, 3, IMG_H, IMG_W], self.img_buf.as_slice()),
+        )
+        .map_err(|e| format!("images tensor error: {e}"))?;
+        let ego_tensor = TensorRef::from_array_view(([1usize, self.ego_dim], ego_v3.as_slice()))
+            .map_err(|e| format!("ego_state tensor error: {e}"))?;
+        let h_tensor = TensorRef::from_array_view(([1usize, self.gru_dim], self.gru_hidden.as_slice()))
+            .map_err(|e| format!("hidden_in tensor error: {e}"))?;
+
+        let outputs = self
+            .session
+            .run(ort::inputs![
+                "images" => img_tensor,
+                "ego_state" => ego_tensor,
+                "hidden_in" => h_tensor
+            ])
+            .map_err(|e| format!("ort v3 run error: {e}"))?;
+
+        let (_, wps_slice) = outputs["waypoints"]
+            .try_extract_tensor::<f32>()
+            .map_err(|e| format!("extract waypoints error: {e}"))?;
+        let (_, spd_slice) = outputs["target_speed"]
+            .try_extract_tensor::<f32>()
+            .map_err(|e| format!("extract target_speed error: {e}"))?;
+        let (_, haz_slice) = outputs["hazard_logit"]
+            .try_extract_tensor::<f32>()
+            .map_err(|e| format!("extract hazard_logit error: {e}"))?;
+        let (_, tl_slice) = outputs["traffic_light_logits"]
+            .try_extract_tensor::<f32>()
+            .map_err(|e| format!("extract traffic_light_logits error: {e}"))?;
+        let (_, ctrl_slice) = outputs["controls"]
+            .try_extract_tensor::<f32>()
+            .map_err(|e| format!("extract controls error: {e}"))?;
+        let (_, h_out_slice) = outputs["hidden_out"]
+            .try_extract_tensor::<f32>()
+            .map_err(|e| format!("extract hidden_out error: {e}"))?;
+
+        let mut waypoints = [[0.0f32; 2]; NUM_WAYPOINTS];
+        for i in 0..NUM_WAYPOINTS {
+            waypoints[i] = [wps_slice[i * 2], wps_slice[i * 2 + 1]];
+        }
+        let tgt_mps = spd_slice[0].clamp(0.0, 14.0);
+        let hazard_prob = Self::sigmoid(haz_slice[0]);
+        let tl_probs = Self::softmax3([tl_slice[0], tl_slice[1], tl_slice[2]]);
+        let tl_class = if tl_probs[2] >= tl_probs[0] && tl_probs[2] >= tl_probs[1] {
+            2
+        } else if tl_probs[1] >= tl_probs[0] {
+            1
+        } else {
+            0
+        };
+        let raw_ctrl = [
+            ctrl_slice[0].clamp(-1.0, 1.0),
+            ctrl_slice[1].clamp(0.0, 1.0),
+            ctrl_slice[2].clamp(0.0, 1.0),
+        ];
+
+        // Pure recurrent GRU hidden state transition (zero rule-based resets!)
+        for (dst, &src) in self.gru_hidden.iter_mut().zip(h_out_slice.iter()) {
+            *dst = src;
+        }
+        let inference_ms = t_inf.elapsed().as_secs_f32() * 1000.0;
+
+        // 100% Pure End-to-End Neural Actuation (only physical pedal mutual-exclusion: never gas+brake simultaneously)
+        let steer = raw_ctrl[0];
+        let mut throttle = if raw_ctrl[1] < 0.03 { 0.0 } else { raw_ctrl[1] };
+        let mut brake = if raw_ctrl[2] < 0.03 { 0.0 } else { raw_ctrl[2] };
+        if brake >= throttle && brake >= 0.08 {
+            throttle = 0.0;
+        } else if throttle > brake && throttle >= 0.05 {
+            brake = 0.0;
+        }
+
+        let total_ms = t_all.elapsed().as_secs_f32() * 1000.0;
+        Ok(FsdOutput {
+            steer,
+            throttle,
+            brake,
+            waypoints,
+            target_speed_kmh: (tgt_mps * 3.6 * 10.0).round() / 10.0,
+            hazard_prob,
+            tl_probs,
+            tl_class,
+            aux_ctrl: raw_ctrl,
+            is_v3_e2e: true,
             preprocess_ms,
             inference_ms,
             total_ms,

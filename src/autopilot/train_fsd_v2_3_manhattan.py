@@ -265,7 +265,7 @@ class Midtown8CamSeqDataset(Dataset):
         seq_ego, seq_wps, seq_wpm, seq_spd, seq_haz, seq_ped, seq_turn, seq_ctrl, seq_scls = (
             [], [], [], [], [], [], [], [], []
         )
-        seq_pen_w, seq_has_bad, seq_bad_st, seq_bad_haz = [], [], [], []
+        seq_pen_w, seq_has_bad, seq_bad_st, seq_bad_haz, seq_is_tw = [], [], [], [], []
         for k in range(self.seq_len):
             r = self.records[s + k]
             # Physical-only hazard target (decoupled from red_light which core.rs already enforces!):
@@ -312,6 +312,8 @@ class Midtown8CamSeqDataset(Dataset):
             raw_pw = float(r.get("penalty_weight", 1.0)) if bool(r.get("is_bug_report", False)) else 1.0
             pw = 1.0 + 0.24 * max(0.0, raw_pw - 1.0)
             seq_pen_w.append(max(1.0, min(2.2, pw)))
+            is_tw_f = 1.0 if ("godot_fsd_v2_3_twoway" in str(r.get("cameras", {}).get("front_main", ""))) else 0.0
+            seq_is_tw.append(is_tw_f)
             fp = r.get("fsd_pred")
             if isinstance(fp, dict) and bool(fp.get("active", False)) and bool(r.get("is_bug_report", False)):
                 seq_has_bad.append(1.0)
@@ -334,6 +336,7 @@ class Midtown8CamSeqDataset(Dataset):
             "controls": torch.tensor(seq_ctrl, dtype=torch.float32),
             "steer_cls": torch.tensor(seq_scls, dtype=torch.long),
             "penalty_w": torch.tensor(seq_pen_w, dtype=torch.float32),
+            "is_twoway": torch.tensor(seq_is_tw, dtype=torch.float32),
             "has_bad_pred": torch.tensor(seq_has_bad, dtype=torch.float32),
             "bad_steer": torch.tensor(seq_bad_st, dtype=torch.float32),
             "bad_haz": torch.tensor(seq_bad_haz, dtype=torch.float32),
@@ -357,6 +360,7 @@ def midtown_sequence_loss(
     gt_ctrl = batch["controls"].to(device)
     gt_scls = batch["steer_cls"].to(device)
     pen_w_seq = batch["penalty_w"].to(device)
+    is_tw_seq = batch["is_twoway"].to(device)
     has_bad_seq = batch["has_bad_pred"].to(device)
     bad_st_seq = batch["bad_steer"].to(device)
     bad_haz_seq = batch["bad_haz"].to(device)
@@ -384,7 +388,15 @@ def midtown_sequence_loss(
         eff_wp_w = wp_weights * wpm
 
         diff_wps = F.smooth_l1_loss(pred_wps, gt_wps[:, t].contiguous(), reduction="none")
-        per_b_wp = 2.8 * (diff_wps[:, :, 0:1] * eff_wp_w).mean(dim=(1, 2)) + 0.6 * (diff_wps[:, :, 1:2] * eff_wp_w).mean(dim=(1, 2))
+        # Asymmetric Double-Yellow Protection: on two-way roads (is_twoway==1), penalize drifting LEFT
+        # across the centerline into oncoming traffic (pred_x < gt_x - 0.35) by 2.4x!
+        tw_f = is_tw_seq[:, t].contiguous()
+        left_drift = F.relu((gt_wps[:, t, :4, 0] - pred_wps[:, :4, 0]) - 0.35).mean(dim=1)
+        per_b_wp = (
+            2.8 * (diff_wps[:, :, 0:1] * eff_wp_w).mean(dim=(1, 2))
+            + 0.6 * (diff_wps[:, :, 1:2] * eff_wp_w).mean(dim=(1, 2))
+            + 2.4 * left_drift * tw_f * (wpm[:, 0, 0] > 0.5).float()
+        )
         wp_valid = (wpm[:, 0, 0] > 0.5).float()
         if bool((wp_valid > 0.5).any()):
             l_wp = (per_b_wp * turn_w * wp_valid).sum() / wp_valid.sum().clamp_min(1.0)

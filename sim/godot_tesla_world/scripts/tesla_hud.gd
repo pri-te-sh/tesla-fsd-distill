@@ -914,9 +914,14 @@ func _process(delta: float) -> void:
 			var c_str: float = float(ctrl.get("steer", 0.0))
 			var c_thr: float = float(ctrl.get("throttle", 0.0)) * 100.0
 			var c_brk: float = float(ctrl.get("brake", 0.0)) * 100.0
-			_decision_label.text = "%s (%.1fms) | %s | Lane %.2fm | %s\n%s | %s | Haz %.0f%% | Tgt %.0f | St %+.2f Thr %.0f%% Brk %.0f%%" % [
-				str(car.last_decision.get("model", "fsd_v2")),
-				car.last_latency_ms, nav_str, lane_err_m, ped_tag, st_ch, pd_ch, haz, tgt_kmh, c_str, c_thr, c_brk
+			var tl_tag: String = ""
+			if car.last_decision.has("tl_class"):
+				var tlc: int = int(car.last_decision.get("tl_class", 0))
+				var tlp: float = float(car.last_decision.get("tl_red_prob", 0.0)) if tlc == 2 else (float(car.last_decision.get("tl_yellow_prob", 0.0)) if tlc == 1 else float(car.last_decision.get("tl_green_prob", 1.0)))
+				tl_tag = " | TL:%s %.0f%%" % [["GRN", "YEL", "RED"][clampi(tlc, 0, 2)], tlp * 100.0]
+			_decision_label.text = "%s (%.1fms) | %s | Lane %.2fm%s\n%s | %s | Haz %.0f%% | Tgt %.0f | St %+.2f Thr %.0f%% Brk %.0f%%" % [
+				str(car.last_decision.get("model", "fsd_v3")),
+				car.last_latency_ms, nav_str, lane_err_m, tl_tag if not tl_tag.is_empty() else (" | " + ped_tag), st_ch, pd_ch, haz, tgt_kmh, c_str, c_thr, c_brk
 			]
 		else:
 			_decision_label.text = "%s | Nav: %s | Lane L%d (Err %.2fm) | Corridor: %s\nTarget: %.0f km/h | Obs: %.1fm (%s)" % [

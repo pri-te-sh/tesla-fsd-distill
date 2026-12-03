@@ -4,7 +4,7 @@ pub mod core;
 
 use godot::prelude::*;
 
-use crate::core::FsdCore;
+use crate::core::{EGO_DIM_V3, FsdCore};
 
 struct FsdRuntimeExtension;
 
@@ -57,6 +57,14 @@ impl RustFsdEngine {
         match &self.core {
             Some(c) => c.num_cameras() as i32,
             None => 0,
+        }
+    }
+
+    #[func]
+    fn is_v3_model(&self) -> bool {
+        match &self.core {
+            Some(c) => c.is_v3(),
+            None => false,
         }
     }
 
@@ -135,6 +143,75 @@ impl RustFsdEngine {
                 dict.set("brake", out.brake);
                 dict.set("target_speed_kmh", out.target_speed_kmh);
                 dict.set("hazard_prob", out.hazard_prob);
+                dict.set("preprocess_ms", out.preprocess_ms);
+                dict.set("inference_ms", out.inference_ms);
+                dict.set("latency_ms", out.total_ms);
+
+                let mut wps = Array::<Vector2>::new();
+                for wp in &out.waypoints {
+                    wps.push(Vector2::new(wp[0], wp[1]));
+                }
+                dict.set("waypoints", &wps);
+            }
+            Err(err) => {
+                self.last_error = err.clone();
+                dict.set("ok", false);
+                dict.set("error", &GString::from(err.as_str()));
+            }
+        }
+        dict
+    }
+
+    /// 100% Pure End-to-End Neural FSD v3.0 step (8 raw RGB cams + 14-dim map/IMU ego vector, ZERO oracle inputs or rules!).
+    #[func]
+    fn step_v3_end_to_end(
+        &mut self,
+        cam_buffers: Array<PackedByteArray>,
+        width: i32,
+        height: i32,
+        channels: i32,
+        ego_v3: PackedFloat32Array,
+    ) -> VarDictionary {
+        let mut dict = VarDictionary::new();
+        let Some(core) = self.core.as_mut() else {
+            dict.set("ok", false);
+            dict.set("error", "model not loaded");
+            return dict;
+        };
+        if ego_v3.len() != EGO_DIM_V3 {
+            dict.set("ok", false);
+            dict.set("error", "ego_v3 must have exactly 14 floats");
+            return dict;
+        }
+        let mut ego_arr = [0.0f32; EGO_DIM_V3];
+        ego_arr.copy_from_slice(ego_v3.as_slice());
+
+        let owned: Vec<PackedByteArray> = cam_buffers.iter_shared().collect();
+        let slices: Vec<&[u8]> = owned.iter().map(|b| b.as_slice()).collect();
+        let res = core.step_v3_e2e(
+            &slices,
+            width.max(1) as usize,
+            height.max(1) as usize,
+            channels.max(1) as usize,
+            &ego_arr,
+        );
+
+        match res {
+            Ok(out) => {
+                dict.set("ok", true);
+                dict.set("is_v3_e2e", true);
+                dict.set("model", &GString::from(core.model_name()));
+                dict.set("backend", &GString::from(core.provider_name()));
+                dict.set("num_cameras", core.num_cameras() as i32);
+                dict.set("steer", out.steer);
+                dict.set("throttle", out.throttle);
+                dict.set("brake", out.brake);
+                dict.set("target_speed_kmh", out.target_speed_kmh);
+                dict.set("hazard_prob", out.hazard_prob);
+                dict.set("tl_green_prob", out.tl_probs[0]);
+                dict.set("tl_yellow_prob", out.tl_probs[1]);
+                dict.set("tl_red_prob", out.tl_probs[2]);
+                dict.set("tl_class", out.tl_class);
                 dict.set("preprocess_ms", out.preprocess_ms);
                 dict.set("inference_ms", out.inference_ms);
                 dict.set("latency_ms", out.total_ms);

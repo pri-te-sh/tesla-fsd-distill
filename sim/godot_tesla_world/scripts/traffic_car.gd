@@ -442,12 +442,13 @@ func _physics_process(delta: float) -> void:
 	if red_stop:
 		desired_speed = 0.0
 
-	# Deadlock recovery (if stuck > 8s NOT at a red light and NOT near player, recycle cleanly!)
+	# Deadlock recovery: recycle gridlocked NPCs (>8s far from player, or >14s even near player so intersections never freeze!)
 	if current_speed < 0.35 and not red_stop:
 		_stopped_timer += delta
-		if _stopped_timer > 8.0 and world_ref != null and world_ref.has_method("respawn_traffic_car"):
+		if world_ref != null and world_ref.has_method("respawn_traffic_car"):
 			var pcar: Node3D = world_ref.get("player_car")
-			if pcar == null or global_position.distance_to(pcar.global_position) > 48.0:
+			var far_from_player: bool = (pcar == null or global_position.distance_to(pcar.global_position) > 48.0)
+			if (_stopped_timer > 8.0 and far_from_player) or _stopped_timer > 14.0:
 				_stopped_timer = 0.0
 				world_ref.respawn_traffic_car(self)
 				return

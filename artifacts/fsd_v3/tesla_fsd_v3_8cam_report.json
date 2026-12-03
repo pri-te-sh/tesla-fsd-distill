@@ -1,0 +1,229 @@
+{
+  "model": "TeslaFSDv3Model",
+  "version": "3.0",
+  "cameras": [
+    "front_wide",
+    "front_main",
+    "front_bumper",
+    "left_pillar",
+    "right_pillar",
+    "left_repeater",
+    "right_repeater",
+    "rear"
+  ],
+  "ego_dim": 14,
+  "gru_dim": 384,
+  "params_total": 3616765,
+  "params_trainable": 3611693,
+  "train_sim_frames": 5300,
+  "val_sim_frames": 700,
+  "best_epoch": 7,
+  "best_sim_val": {
+    "wp_mae_m": 0.8573,
+    "steer_mae": 0.0859,
+    "thr_mae": 0.1259,
+    "brk_mae": 0.0849,
+    "spd_mae_kmh": 5.57,
+    "haz_acc": 89.7,
+    "tl_acc": 92.0,
+    "tl_red_recall": 10.3,
+    "tl_yel_stop_recall": 70.0,
+    "clear_false_stop_pct": 8.21
+  },
+  "best_real_val": {
+    "exact_pct": 68.3,
+    "within1_pct": 91.7
+  },
+  "real_heldout_test": {
+    "exact_pct": 47.5,
+    "within1_pct": 78.0
+  },
+  "onnx": {
+    "fp32_file": "/Users/priteshbhavsar/Personal/Projects/DecisionVisionLLM/artifacts/fsd_v3/tesla_fsd_v3_8cam_fp32.onnx",
+    "fp16_file": "/Users/priteshbhavsar/Personal/Projects/DecisionVisionLLM/artifacts/fsd_v3/tesla_fsd_v3_8cam_fp16.onnx",
+    "fp16_size_mb": 6.95,
+    "pytorch_onnx_max_diff": 8.6e-06,
+    "cpu_median_ms": 5.9,
+    "cpu_p95_ms": 6.76,
+    "cpu_fps": 169.5
+  },
+  "total_train_time_s": 716.5,
+  "history": [
+    {
+      "epoch": 1,
+      "train_loss": 12.4133,
+      "sim_val": {
+        "wp_mae_m": 1.1542,
+        "steer_mae": 0.1645,
+        "thr_mae": 0.3081,
+        "brk_mae": 0.1055,
+        "spd_mae_kmh": 8.36,
+        "haz_acc": 88.0,
+        "tl_acc": 91.5,
+        "tl_red_recall": 97.4,
+        "tl_yel_stop_recall": 100.0,
+        "clear_false_stop_pct": 13.62
+      },
+      "real_val": {
+        "exact_pct": 60.0,
+        "within1_pct": 78.3
+      },
+      "score": 3.6005,
+      "time_s": 85.9
+    },
+    {
+      "epoch": 2,
+      "train_loss": 9.6327,
+      "sim_val": {
+        "wp_mae_m": 1.1214,
+        "steer_mae": 0.1459,
+        "thr_mae": 0.2613,
+        "brk_mae": 0.1026,
+        "spd_mae_kmh": 6.34,
+        "haz_acc": 85.5,
+        "tl_acc": 91.3,
+        "tl_red_recall": 35.9,
+        "tl_yel_stop_recall": 100.0,
+        "clear_false_stop_pct": 9.38
+      },
+      "real_val": {
+        "exact_pct": 53.3,
+        "within1_pct": 86.1
+      },
+      "score": 3.3125,
+      "time_s": 84.0
+    },
+    {
+      "epoch": 3,
+      "train_loss": 7.5172,
+      "sim_val": {
+        "wp_mae_m": 1.0019,
+        "steer_mae": 0.1,
+        "thr_mae": 0.1308,
+        "brk_mae": 0.0978,
+        "spd_mae_kmh": 5.73,
+        "haz_acc": 90.2,
+        "tl_acc": 91.3,
+        "tl_red_recall": 35.9,
+        "tl_yel_stop_recall": 90.0,
+        "clear_false_stop_pct": 10.55
+      },
+      "real_val": {
+        "exact_pct": 68.3,
+        "within1_pct": 85.6
+      },
+      "score": 2.6507,
+      "time_s": 96.3
+    },
+    {
+      "epoch": 4,
+      "train_loss": 6.3158,
+      "sim_val": {
+        "wp_mae_m": 0.9688,
+        "steer_mae": 0.0931,
+        "thr_mae": 0.1407,
+        "brk_mae": 0.0945,
+        "spd_mae_kmh": 5.93,
+        "haz_acc": 89.2,
+        "tl_acc": 92.3,
+        "tl_red_recall": 17.9,
+        "tl_yel_stop_recall": 80.0,
+        "clear_false_stop_pct": 8.48
+      },
+      "real_val": {
+        "exact_pct": 56.7,
+        "within1_pct": 91.7
+      },
+      "score": 2.5414,
+      "time_s": 84.6
+    },
+    {
+      "epoch": 5,
+      "train_loss": 5.9802,
+      "sim_val": {
+        "wp_mae_m": 0.9457,
+        "steer_mae": 0.0987,
+        "thr_mae": 0.1223,
+        "brk_mae": 0.0841,
+        "spd_mae_kmh": 5.59,
+        "haz_acc": 91.4,
+        "tl_acc": 91.8,
+        "tl_red_recall": 15.4,
+        "tl_yel_stop_recall": 80.0,
+        "clear_false_stop_pct": 8.48
+      },
+      "real_val": {
+        "exact_pct": 65.0,
+        "within1_pct": 88.3
+      },
+      "score": 2.4558,
+      "time_s": 84.2
+    },
+    {
+      "epoch": 6,
+      "train_loss": 4.8782,
+      "sim_val": {
+        "wp_mae_m": 0.8699,
+        "steer_mae": 0.0884,
+        "thr_mae": 0.131,
+        "brk_mae": 0.0881,
+        "spd_mae_kmh": 5.91,
+        "haz_acc": 90.8,
+        "tl_acc": 91.7,
+        "tl_red_recall": 5.1,
+        "tl_yel_stop_recall": 65.0,
+        "clear_false_stop_pct": 9.02
+      },
+      "real_val": {
+        "exact_pct": 72.2,
+        "within1_pct": 91.7
+      },
+      "score": 2.3679,
+      "time_s": 96.6
+    },
+    {
+      "epoch": 7,
+      "train_loss": 4.4228,
+      "sim_val": {
+        "wp_mae_m": 0.8573,
+        "steer_mae": 0.0859,
+        "thr_mae": 0.1259,
+        "brk_mae": 0.0849,
+        "spd_mae_kmh": 5.57,
+        "haz_acc": 89.7,
+        "tl_acc": 92.0,
+        "tl_red_recall": 10.3,
+        "tl_yel_stop_recall": 70.0,
+        "clear_false_stop_pct": 8.21
+      },
+      "real_val": {
+        "exact_pct": 68.3,
+        "within1_pct": 91.7
+      },
+      "score": 2.3167,
+      "time_s": 84.8
+    },
+    {
+      "epoch": 8,
+      "train_loss": 4.133,
+      "sim_val": {
+        "wp_mae_m": 0.857,
+        "steer_mae": 0.085,
+        "thr_mae": 0.1285,
+        "brk_mae": 0.0852,
+        "spd_mae_kmh": 5.57,
+        "haz_acc": 89.8,
+        "tl_acc": 92.0,
+        "tl_red_recall": 5.1,
+        "tl_yel_stop_recall": 70.0,
+        "clear_false_stop_pct": 8.39
+      },
+      "real_val": {
+        "exact_pct": 68.9,
+        "within1_pct": 92.2
+      },
+      "score": 2.3211,
+      "time_s": 86.1
+    }
+  ]
+}

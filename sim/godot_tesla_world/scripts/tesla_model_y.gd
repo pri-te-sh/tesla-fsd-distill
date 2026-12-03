@@ -121,7 +121,10 @@ var _cli_collect_target: int = 0
 var _cli_collect_seq_id: int = 0
 var _cli_dagger_r2: bool = false
 var _cli_collect_twoway: bool = false
+var _cli_collect_v3: bool = false
+var _cli_dagger_v3: bool = false
 var _cli_twoway_idx: int = 0
+var _cli_last_rotate_frame: int = -1
 var _cli_r2_stuck_t: float = 0.0
 var _cli_eval_duration_s: float = 0.0
 var _cli_eval_target_miles: float = 0.0
@@ -193,12 +196,15 @@ var _pending_reset_spawn: bool = false
 var _pending_upright_inplace: bool = false
 var _pending_custom_teleport: bool = false
 var _pending_teleport_xform: Transform3D = Transform3D.IDENTITY
+var _pending_dest_node: int = -1
+var _pending_dest_name: String = ""
 var _need_expert_resync: bool = false
 var _consecutive_stopped_recorded: int = 0
 var _skipped_stationary_gap: bool = false
 var _post_teleport_skip: int = 0
 
 var _headlights: Array[SpotLight3D] = []
+var _headlight_fill: OmniLight3D = null
 
 # --- Animated Amber Turn Signals (Front DRL, Rear Juniper Blades, Fender Repeaters, Side Mirrors) ---
 var turn_signal_dir: int = 0          # -1 = Left, 0 = Off, +1 = Right
@@ -393,17 +399,46 @@ func _set_layer_recursive(node: Node, layer_mask: int) -> void:
 
 
 func _build_headlight_beams() -> void:
+	# Wide Tesla Matrix LED forward beams + night cornering fill (AUTO-OFF in daylight so cameras never blow out white!)
 	for sx in [-0.66, 0.66]:
 		var spot := SpotLight3D.new()
-		spot.position = Vector3(sx, 0.68, 2.42)
-		spot.rotation_degrees = Vector3(-5.0, 180.0, 0.0)
-		spot.light_color = Color(0.95, 0.98, 1.0)
-		spot.light_energy = 8.0
-		spot.spot_range = 62.0
-		spot.spot_angle = 36.0
+		spot.position = Vector3(sx, 0.72, 2.42)
+		spot.rotation_degrees = Vector3(-6.0, 180.0, 0.0)
+		spot.light_color = Color(0.96, 0.98, 1.0)
+		spot.light_energy = 0.0
+		spot.spot_range = 80.0
+		spot.spot_angle = 54.0
+		spot.spot_attenuation = 0.90
 		spot.shadow_enabled = false
 		add_child(spot)
 		_headlights.append(spot)
+	_headlight_fill = OmniLight3D.new()
+	_headlight_fill.position = Vector3(0.0, 2.2, 4.5)
+	_headlight_fill.light_color = Color(0.92, 0.94, 1.0)
+	_headlight_fill.light_energy = 0.0
+	_headlight_fill.omni_range = 22.0
+	_headlight_fill.omni_attenuation = 1.2
+	_headlight_fill.shadow_enabled = false
+	add_child(_headlight_fill)
+	set_headlights_mode(0)
+
+
+func set_headlights_mode(lighting_idx: int) -> void:
+	## 0=Golden Hour (soft DRL/low beam), 1=Midtown Noon (OFF — zero white glare!), 2=Manhattan Night (full Matrix LED!)
+	var spot_e: float = 0.0
+	var fill_e: float = 0.0
+	if lighting_idx == 0:
+		spot_e = 1.8
+		fill_e = 0.0
+	elif lighting_idx == 2:
+		spot_e = 11.0
+		fill_e = 1.3
+	for sp in _headlights:
+		sp.light_energy = spot_e
+		sp.visible = spot_e > 0.05
+	if _headlight_fill != null:
+		_headlight_fill.light_energy = fill_e
+		_headlight_fill.visible = fill_e > 0.05
 
 
 func _build_turn_signal_lights() -> void:
@@ -731,7 +766,9 @@ func _setup_rust_fsd_engine() -> void:
 	if engine == null:
 		return
 	var proj_dir: String = ProjectSettings.globalize_path("res://")
-	var model_path: String = proj_dir.path_join("../../artifacts/fsd_v2/tesla_fsd_v2_3_8cam_fp16.onnx").simplify_path()
+	var model_path: String = proj_dir.path_join("../../artifacts/fsd_v3/tesla_fsd_v3_8cam_fp16.onnx").simplify_path()
+	if not FileAccess.file_exists(model_path):
+		model_path = proj_dir.path_join("../../artifacts/fsd_v2/tesla_fsd_v2_3_8cam_fp16.onnx").simplify_path()
 	if not FileAccess.file_exists(model_path):
 		model_path = proj_dir.path_join("../../artifacts/fsd_v2/tesla_fsd_v2_2_8cam_fp16.onnx").simplify_path()
 	if not FileAccess.file_exists(model_path):
@@ -745,7 +782,8 @@ func _setup_rust_fsd_engine() -> void:
 		_rust_fsd = engine
 		use_rust_native_fsd = true
 		var n_cams: int = int(engine.call("get_num_cameras")) if engine.has_method("get_num_cameras") else 4
-		print("[TeslaModelY] Native Rust FSD GDExtension active (%s, %d-cam) — zero HTTP/JPEG/Python!" % [str(engine.call("get_provider_name")), n_cams])
+		var is_v3: bool = bool(engine.call("is_v3_model")) if engine.has_method("is_v3_model") else false
+		print("[TeslaModelY] Native Rust FSD %s GDExtension active (%s, %d-cam) — zero HTTP/JPEG/Python!" % ["v3.0 PURE E2E" if is_v3 else "v2", str(engine.call("get_provider_name")), n_cams])
 
 
 func _build_fsd_path_ribbon() -> void:
@@ -844,6 +882,53 @@ func _parse_cli_automation_args() -> void:
 					if not gct.is_empty():
 						expert.set_destination_node(int(gct["node_id"]), str(gct["name"]))
 				print("[FSD-TWOWAY] Starting Two-Way + Grab3D Expert collection target=%d -> %s" % [_cli_collect_target, _fsd_v2_dir])
+		elif arg.begins_with("--collect-v3="):
+			_cli_collect_target = int(arg.split("=")[1])
+			if _cli_collect_target > 0:
+				_cli_collect_v3 = true
+				Engine.time_scale = 2.0
+				expert_enabled = true
+				expert.dagger_noise_enabled = true
+				recording_enabled = true
+				autopilot_status = "FSD v3.0 EXPERT COLLECT"
+				var proj_v3: String = ProjectSettings.globalize_path("res://")
+				_fsd_v2_dir = proj_v3.path_join("../../data/godot_fsd_v3_midtown").simplify_path()
+				DirAccess.make_dir_recursive_absolute(_fsd_v2_dir.path_join("frames"))
+				if world_ref != null and world_ref.get("graph") != null:
+					var g_v3: ManhattanGraph = world_ref.get("graph")
+					var sp_v3: Dictionary = g_v3.get_spawn_transform_for_route("bryant_park", "grand_central")
+					if sp_v3.has("transform"):
+						_pending_teleport_xform = sp_v3["transform"]
+						_pending_custom_teleport = true
+						_post_teleport_skip = 6
+					if sp_v3.has("dst_node_id"):
+						_pending_dest_node = int(sp_v3["dst_node_id"])
+						_pending_dest_name = str(sp_v3["dst_name"])
+				print("[FSD-v3-COLLECT] Starting clean FSD v3.0 8-cam + 14-dim map + signal collection target=%d -> %s" % [_cli_collect_target, _fsd_v2_dir])
+		elif arg.begins_with("--dagger-v3="):
+			_cli_collect_target = int(arg.split("=")[1])
+			if _cli_collect_target > 0:
+				_cli_dagger_v3 = true
+				_cli_dagger_r2 = true
+				Engine.time_scale = 1.5
+				autopilot_enabled = true
+				_ap_reset_hidden = true
+				recording_enabled = true
+				autopilot_status = "FSD v3.0 STUDENT DAGGER"
+				var proj_dv3: String = ProjectSettings.globalize_path("res://")
+				_fsd_v2_dir = proj_dv3.path_join("../../data/godot_fsd_v3_dagger").simplify_path()
+				DirAccess.make_dir_recursive_absolute(_fsd_v2_dir.path_join("frames"))
+				if world_ref != null and world_ref.get("graph") != null:
+					var g_dv3: ManhattanGraph = world_ref.get("graph")
+					var sp_dv3: Dictionary = g_dv3.get_spawn_transform_for_route("bryant_park", "grand_central")
+					if sp_dv3.has("transform"):
+						_pending_teleport_xform = sp_dv3["transform"]
+						_pending_custom_teleport = true
+						_post_teleport_skip = 6
+					if sp_dv3.has("dst_node_id"):
+						_pending_dest_node = int(sp_dv3["dst_node_id"])
+						_pending_dest_name = str(sp_dv3["dst_name"])
+				print("[FSD-v3-DAGGER] Pure Neural v3.0 Student DAgger target=%d -> %s" % [_cli_collect_target, _fsd_v2_dir])
 		elif arg.begins_with("--dagger-r2="):
 			_cli_collect_target = int(arg.split("=")[1])
 			if _cli_collect_target > 0:
@@ -875,17 +960,17 @@ func _parse_cli_automation_args() -> void:
 				_ap_reset_hidden = true
 				autopilot_status = "FSD 2-MILE CITY TEST"
 				_ap_timer = 0.20
-				# Start on Bryant Park / W 42nd St (two-way!) toward Grand Central so both two-way & one-way are tested!
+				# Start on Bryant Park / W 42nd St (two-way!) aligned cleanly toward Grand Central!
 				if world_ref != null and world_ref.get("graph") != null:
 					var g_ev: ManhattanGraph = world_ref.get("graph")
-					var sp_ev: Dictionary = g_ev.get_spawn_transform_near_poi("bryant_park")
+					var sp_ev: Dictionary = g_ev.get_spawn_transform_for_route("bryant_park", "grand_central")
 					if sp_ev.has("transform"):
 						_pending_teleport_xform = sp_ev["transform"]
 						_pending_custom_teleport = true
 						_cli_eval_prev_pos = sp_ev["transform"].origin
-					var dst_ev: Dictionary = g_ev.get_poi_by_id("grand_central")
-					if not dst_ev.is_empty():
-						expert.set_destination_node(int(dst_ev["node_id"]), str(dst_ev["name"]))
+					if sp_ev.has("dst_node_id"):
+						_pending_dest_node = int(sp_ev["dst_node_id"])
+						_pending_dest_name = str(sp_ev["dst_name"])
 				else:
 					_cli_eval_prev_pos = global_position
 				print("[FSD-EVAL] Starting %.2f-mile Midtown city test (1.5x sim speed, one-way + two-way + lighting cycle)" % _cli_eval_target_miles)
@@ -1071,7 +1156,8 @@ func toggle_autopilot() -> void:
 		_ap_reset_hidden = true
 		if expert != null:
 			expert.sync_from_car()
-		autopilot_status = "FSD v2 ENGAGED"
+		var is_v3_e2e: bool = (_rust_fsd != null and _rust_fsd.has_method("is_v3_model") and bool(_rust_fsd.call("is_v3_model")))
+		autopilot_status = "FSD v3.0 E2E ENGAGED" if is_v3_e2e else "FSD v2 ENGAGED"
 		sleeping = false
 		_ap_timer = 0.20
 	else:
@@ -1163,7 +1249,12 @@ func _physics_process(delta: float) -> void:
 	if expert != null:
 		if _need_expert_resync:
 			_need_expert_resync = false
-			expert.sync_from_car()
+			if _pending_dest_node >= 0:
+				expert.set_destination_node(_pending_dest_node, _pending_dest_name)
+				_pending_dest_node = -1
+				_pending_dest_name = ""
+			else:
+				expert.sync_from_car()
 		_last_expert_info = expert.step_expert(delta, expert_enabled and _cli_collect_target > 0)
 		if expert_enabled and _cli_collect_target > 0 and expert.needs_unstuck_teleport:
 			expert.needs_unstuck_teleport = false
@@ -1182,13 +1273,31 @@ func _physics_process(delta: float) -> void:
 		elif _cli_dagger_r2 and _cli_collect_target > 0:
 			var r2_err: float = float(_last_expert_info.get("lane_error_m", 0.0))
 			var r2_red: bool = bool(_last_expert_info.get("red_light", false))
-			if (speed_kmh < 1.2 and not r2_red) or r2_err > 7.5:
+			if (speed_kmh < 1.2 and not r2_red) or r2_err > (4.5 if _cli_dagger_v3 else 7.5):
 				_cli_r2_stuck_t += delta
 			else:
 				_cli_r2_stuck_t = maxf(0.0, _cli_r2_stuck_t - delta * 2.0)
-			if _cli_r2_stuck_t > 2.2 or r2_err > 10.0:
+			if _cli_r2_stuck_t > 2.0 or r2_err > (5.2 if _cli_dagger_v3 else 10.0):
 				_cli_r2_stuck_t = 0.0
-				_pending_teleport_xform = expert.compute_fresh_spawn_transform()
+				if _cli_dagger_v3 and world_ref != null and world_ref.get("graph") != null:
+					var g_dr: ManhattanGraph = world_ref.get("graph")
+					var dr_pairs: Array = [
+						["bryant_park", "grand_central"], ["grand_central", "rockefeller"],
+						["empire_state", "herald_sq"], ["rockefeller", "times_square"],
+						["herald_sq", "chrysler"], ["times_square", "moma"],
+						["central_park_s", "columbus_circle"], ["moma", "bryant_park"],
+						["columbus_circle", "central_park_s"], ["chrysler", "empire_state"],
+						["grand_central", "bryant_park"], ["bryant_park", "moma"],
+					]
+					_cli_twoway_idx = (_cli_twoway_idx + 1) % dr_pairs.size()
+					var pr: Array = dr_pairs[_cli_twoway_idx]
+					var sp_dr: Dictionary = g_dr.get_spawn_transform_for_route(str(pr[0]), str(pr[1]))
+					_pending_teleport_xform = sp_dr.get("transform", expert.compute_fresh_spawn_transform())
+					if sp_dr.has("dst_node_id"):
+						_pending_dest_node = int(sp_dr["dst_node_id"])
+						_pending_dest_name = str(sp_dr["dst_name"])
+				else:
+					_pending_teleport_xform = expert.compute_fresh_spawn_transform()
 				_pending_custom_teleport = true
 				_ap_reset_hidden = true
 				sleeping = false
@@ -1199,8 +1308,8 @@ func _physics_process(delta: float) -> void:
 				_cli_collect_seq_id += 1
 				_consecutive_stopped_recorded = 0
 				_skipped_stationary_gap = false
-				_post_teleport_skip = 3
-				print("[FSD-DAGGER-R2] Resetting student to fresh Manhattan block (seq=%d, err=%.1fm)" % [_cli_collect_seq_id, r2_err])
+				_post_teleport_skip = 6
+				print("[FSD-DAGGER] Resetting student to aligned Midtown route (seq=%d, err=%.1fm)" % [_cli_collect_seq_id, r2_err])
 
 	if autopilot_enabled and _cli_collect_target <= 0 and (_cli_eval_duration_s <= 0.0 or _cli_eval_target_miles > 0.0) and not _last_expert_info.is_empty():
 		_step_auto_rescue_watchdog(delta)
@@ -1208,7 +1317,8 @@ func _physics_process(delta: float) -> void:
 	elif not autopilot_enabled and auto_teacher_rescue_active:
 		_finish_auto_teacher_rescue("FSD disengaged")
 
-	if (autopilot_enabled or expert_enabled or auto_teacher_rescue_active) and _cli_collect_target <= 0 and not _last_expert_info.is_empty():
+	# Rule-based autonomous reverse is ONLY for Expert Teacher / Safety-Driver Rescue — NEVER overrides pure neural FSD!
+	if (expert_enabled or auto_teacher_rescue_active) and _cli_collect_target <= 0 and not _last_expert_info.is_empty():
 		_step_autonomous_reverse(delta)
 	elif auto_reverse_active:
 		auto_reverse_active = false
@@ -1610,9 +1720,35 @@ func _step_rust_native_fsd() -> void:
 		bufs.append(img.get_data())
 
 	var nav_cmd: int = expert.next_nav_cmd if expert != null else 0
-	var red_light: bool = expert.last_red_light if expert != null else false
+	var is_v3: bool = _rust_fsd.has_method("is_v3_model") and bool(_rust_fsd.call("is_v3_model"))
 	var res: Variant
-	if _rust_fsd.has_method("step_from_raw_rgb_multi"):
+	if is_v3 and _rust_fsd.has_method("step_v3_end_to_end"):
+		# 100% Pure End-to-End Neural FSD v3.0: ONLY 8 raw cameras + 14-dim Tesla-style map/IMU vector.
+		# ZERO simulator red_light, pedestrian, or obstacle oracle flags!
+		var d_turn_norm: float = clampf((expert.next_turn_dist_m if expert != null else 60.0) / 60.0, 0.0, 1.0)
+		var lc_dir: int = expert.active_lane_change_dir if expert != null else 0
+		var is_tw_f: float = 1.0 if (expert != null and expert.is_current_road_twoway) else 0.0
+		var gps10: Array = _last_expert_info.get("gps_10m", [0.0, 10.0])
+		var gps25: Array = _last_expert_info.get("gps_25m", [0.0, 25.0])
+		var ego_v3 := PackedFloat32Array([
+			clampf(speed_kmh / 60.0, -0.5, 1.5),
+			clampf(current_steer_norm, -1.0, 1.0),
+			clampf(yaw_rate_deg / 45.0, -2.0, 2.0),
+			1.0 if nav_cmd < 0 else 0.0,
+			1.0 if nav_cmd == 0 else 0.0,
+			1.0 if nav_cmd > 0 else 0.0,
+			d_turn_norm,
+			1.0 if lc_dir < 0 else 0.0,
+			1.0 if lc_dir > 0 else 0.0,
+			is_tw_f,
+			clampf(float(gps10[0]) / 10.0, -2.0, 2.0),
+			clampf(float(gps10[1]) / 15.0, -0.5, 2.0),
+			clampf(float(gps25[0]) / 20.0, -2.0, 2.0),
+			clampf(float(gps25[1]) / 30.0, -0.5, 2.0),
+		])
+		res = _rust_fsd.call("step_v3_end_to_end", bufs, img_w, img_h, channels, ego_v3)
+	elif _rust_fsd.has_method("step_from_raw_rgb_multi"):
+		var red_light: bool = expert.last_red_light if expert != null else false
 		res = _rust_fsd.call(
 			"step_from_raw_rgb_multi",
 			bufs,
@@ -1620,11 +1756,12 @@ func _step_rust_native_fsd() -> void:
 			speed_kmh, nav_cmd, current_steer_norm, yaw_rate_deg, red_light
 		)
 	else:
+		var red_light_4: bool = expert.last_red_light if expert != null else false
 		res = _rust_fsd.call(
 			"step_from_raw_rgb",
 			bufs[0], bufs[1], bufs[2], bufs[3],
 			img_w, img_h, channels,
-			speed_kmh, nav_cmd, current_steer_norm, yaw_rate_deg, red_light
+			speed_kmh, nav_cmd, current_steer_norm, yaw_rate_deg, red_light_4
 		)
 	if typeof(res) != TYPE_DICTIONARY or not bool(res.get("ok", false)):
 		autopilot_status = "RUST FSD ERR"
@@ -1636,7 +1773,7 @@ func _step_rust_native_fsd() -> void:
 	var haz: float = float(res.get("hazard_prob", 0.0))
 	var tgt_kmh: float = float(res.get("target_speed_kmh", 0.0))
 	var lat_ms: float = float(res.get("latency_ms", 0.0))
-	var mname: String = str(res.get("model", "tesla_fsd_v2_fp16.onnx"))
+	var mname: String = str(res.get("model", "tesla_fsd_v3_8cam_fp16.onnx"))
 
 	_ap_steer_cmd = st
 	_ap_throttle_cmd = th
@@ -1645,7 +1782,7 @@ func _step_rust_native_fsd() -> void:
 	last_latency_ms = lat_ms
 	if _cli_eval_duration_s > 0.0 and lat_ms > 0.0:
 		_cli_eval_latencies.append(lat_ms)
-	autopilot_status = "FSD-RUST (%s)" % mname
+	autopilot_status = ("FSD v3.0 E2E (%s)" if bool(res.get("is_v3_e2e", false)) else "FSD-RUST (%s)") % mname
 
 	_ap_predicted_wps.clear()
 	var wps_raw: Variant = res.get("waypoints", [])
@@ -1656,6 +1793,7 @@ func _step_rust_native_fsd() -> void:
 
 	last_decision = {
 		"model": mname,
+		"is_v3_e2e": bool(res.get("is_v3_e2e", false)),
 		"backend": str(res.get("backend", "rust-ort-cpu")),
 		"latency_ms": snappedf(lat_ms, 0.01),
 		"target_speed_kmh": tgt_kmh,
@@ -1666,6 +1804,11 @@ func _step_rust_native_fsd() -> void:
 			"hazard": {"noul": haz},
 		},
 	}
+	if res.has("tl_class"):
+		last_decision["tl_class"] = int(res.get("tl_class", 0))
+		last_decision["tl_green_prob"] = float(res.get("tl_green_prob", 1.0))
+		last_decision["tl_yellow_prob"] = float(res.get("tl_yellow_prob", 0.0))
+		last_decision["tl_red_prob"] = float(res.get("tl_red_prob", 0.0))
 
 
 func _send_autopilot_request() -> void:
@@ -1814,6 +1957,18 @@ func _record_fsd_v2_snapshot() -> void:
 		_post_teleport_skip -= 1
 		return
 
+	# Strict data hygiene gate:
+	# - Expert base collection: <= 1.25m lane error (smooth centered driving)
+	# - Student DAgger (--dagger-v3): allow up to 3.8m lane error so neural network learns exact curb/lane recovery!
+	var max_rec_err: float = 3.8 if _cli_dagger_v3 else 1.25
+	var cur_lane_err: float = absf(float(_last_expert_info.get("lane_error_m", 0.0)))
+	var cur_pert: bool = bool(_last_expert_info.get("is_perturbing", false))
+	var wps_check: Array[Vector2] = _last_expert_info["waypoints_ego"]
+	var bad_wp: bool = (wps_check.size() < 8) or (absf(wps_check[0].x) > 4.2 and wps_check[0].y < 1.0)
+	if cur_pert or cur_lane_err > max_rec_err or bad_wp:
+		_skipped_stationary_gap = true
+		return
+
 	# Cap consecutive stationary frames at 10 (1.25s) so red-light / obstacle stops are learned
 	# cleanly without flooding the dataset with static frames, keeping GRU sequences contiguous!
 	if speed_kmh < 1.5:
@@ -1827,39 +1982,46 @@ func _record_fsd_v2_snapshot() -> void:
 			_skipped_stationary_gap = false
 		_consecutive_stopped_recorded = 0
 
-	# Cycle lighting presets & two-way Midtown corridors so vision masters ALL double-yellow streets + Grab3D!
-	var light_every: int = 200 if (_cli_dagger_r2 or _cli_collect_twoway) else 400
-	if world_ref != null and recorded_frames > 0 and (recorded_frames % light_every) == 0:
+	# Cycle lighting presets & Midtown routes so vision masters ALL two-way, one-way, 90-deg turns, signals & Grab3D!
+	var light_every: int = 250 if _cli_collect_v3 else (200 if (_cli_dagger_r2 or _cli_collect_twoway) else 400)
+	if world_ref != null and recorded_frames > 0 and (recorded_frames % light_every) == 0 and recorded_frames != _cli_last_rotate_frame:
+		_cli_last_rotate_frame = recorded_frames
 		var next_l: int = (int(world_ref.get("lighting_preset_index")) + 1) % 3
 		world_ref.call("apply_lighting_preset", next_l)
 		_cli_collect_seq_id += 1
-		if _cli_collect_twoway and world_ref.get("graph") != null:
+		if (_cli_collect_twoway or _cli_collect_v3 or _cli_dagger_v3) and world_ref.get("graph") != null:
 			var g_tw: ManhattanGraph = world_ref.get("graph")
-			# Rotate across ALL major two-way double-yellow Midtown corridors!
+			# Balanced 12-route Midtown rotation: 50% two-way double-yellow corridors + 50% one-way avenues & 90-deg turns!
 			var tw_pairs: Array = [
-				["bryant_park", "grand_central"],      # W/E 42nd St (two-way)
-				["grand_central", "bryant_park"],      # E/W 42nd St opposite dir
-				["empire_state", "herald_sq"],         # W 34th St (two-way)
+				["bryant_park", "grand_central"],      # W/E 42nd St (two-way double-yellow)
+				["grand_central", "rockefeller"],      # Park/Lex/5th Ave + 90-deg turns (one-way)
+				["empire_state", "herald_sq"],         # W 34th St (two-way double-yellow)
+				["rockefeller", "times_square"],       # 6th/7th Ave + cross-streets (one-way + peds)
 				["herald_sq", "chrysler"],             # E 34th St + Park Ave (two-way)
+				["times_square", "moma"],              # 7th/5th Ave -> legal MoMA 90-deg turns
 				["central_park_s", "columbus_circle"], # Central Park South & 57th St (two-way)
-				["columbus_circle", "moma"],           # 57th St / 5th Ave -> legal MoMA!
-				["chrysler", "times_square"],          # 42nd St westbound + Broadway/7th Ave
+				["moma", "bryant_park"],               # 5th/6th Ave Midtown rush + turns
+				["columbus_circle", "central_park_s"], # 57th/59th St eastbound (two-way)
+				["chrysler", "empire_state"],          # Lexington/5th Ave southbound + turns
+				["grand_central", "bryant_park"],      # E/W 42nd St westbound (two-way)
+				["bryant_park", "moma"],               # 6th Ave northbound + cross-street turns
 			]
 			_cli_twoway_idx = (_cli_twoway_idx + 1) % tw_pairs.size()
 			var pair: Array = tw_pairs[_cli_twoway_idx]
-			var sp_n: Dictionary = g_tw.get_spawn_transform_near_poi(str(pair[0]))
+			var sp_n: Dictionary = g_tw.get_spawn_transform_for_route(str(pair[0]), str(pair[1]))
 			if sp_n.has("transform"):
 				_pending_teleport_xform = sp_n["transform"]
 				_pending_custom_teleport = true
 				_post_teleport_skip = 6
-			var dst_p: Dictionary = g_tw.get_poi_by_id(str(pair[1]))
-			if not dst_p.is_empty():
-				expert.set_destination_node(int(dst_p["node_id"]), str(dst_p["name"]))
+			if sp_n.has("dst_node_id"):
+				_pending_dest_node = int(sp_n["dst_node_id"])
+				_pending_dest_name = str(sp_n["dst_name"])
+			return
 
 	recorded_frames += 1
 	var fid: String = "%s_s%02d_f%05d" % [_rec_run_id, _cli_collect_seq_id, recorded_frames]
 	var cam_rel_paths: Dictionary = {}
-	var rel_root: String = "data/godot_fsd_v2_3_twoway" if _cli_collect_twoway else ("data/godot_fsd_v2_3_r2" if _cli_dagger_r2 else "data/godot_fsd_v2_3_midtown")
+	var rel_root: String = "data/godot_fsd_v3_dagger" if _cli_dagger_v3 else ("data/godot_fsd_v3_midtown" if _cli_collect_v3 else ("data/godot_fsd_v2_3_twoway" if _cli_collect_twoway else ("data/godot_fsd_v2_3_r2" if _cli_dagger_r2 else "data/godot_fsd_v2_3_midtown")))
 
 	for cname in FSD_CAMERAS:
 		var vp: SubViewport = cam_viewports[cname]
@@ -1884,10 +2046,16 @@ func _record_fsd_v2_snapshot() -> void:
 		"prev_steer": snappedf(current_steer_norm, 0.001),
 		"yaw_rate_dps": snappedf(yaw_rate_deg, 0.1),
 		"nav_cmd": int(_last_expert_info["nav_cmd"]),
+		"dist_to_turn_m": float(_last_expert_info.get("dist_to_turn_m", 60.0)),
+		"lane_change_dir": int(_last_expert_info.get("lane_change_dir", 0)),
+		"is_two_way": bool(_last_expert_info.get("is_two_way", false)),
+		"gps_10m": _last_expert_info.get("gps_10m", [0.0, 10.0]),
+		"gps_25m": _last_expert_info.get("gps_25m", [0.0, 25.0]),
 		"waypoints": wps_arr,
 		"target_speed_mps": snappedf(float(_last_expert_info["target_speed_mps"]), 0.01),
 		"hazard": bool(_last_expert_info["hazard"]),
 		"red_light": bool(_last_expert_info["red_light"]),
+		"traffic_light_state": int(_last_expert_info.get("traffic_light_state", 0)),
 		"pedestrian_ahead": bool(_last_expert_info.get("pedestrian_ahead", false)),
 		"pedestrian_dist_m": snappedf(float(_last_expert_info.get("pedestrian_dist_m", 99.0)), 0.1),
 		"obstacle_type": str(_last_expert_info.get("obstacle_type", "none")),
@@ -2047,7 +2215,8 @@ func _step_closed_loop_eval(delta: float) -> void:
 			"model": "expert_teacher_v2" if _cli_eval_is_expert else str(last_decision.get("model", "unknown")),
 		}
 		var proj_dir: String = ProjectSettings.globalize_path("res://")
-		var out_dir: String = proj_dir.path_join("../../artifacts/fsd_v2").simplify_path()
+		var is_v3_rep: bool = bool(last_decision.get("is_v3_e2e", false))
+		var out_dir: String = proj_dir.path_join("../../artifacts/fsd_v3" if is_v3_rep else "../../artifacts/fsd_v2").simplify_path()
 		DirAccess.make_dir_recursive_absolute(out_dir)
 		var fname: String = "eval_2mile_report.json" if _cli_eval_target_miles > 0.0 else ("expert_teacher_eval.json" if _cli_eval_is_expert else "closed_loop_eval.json")
 		var out_path: String = out_dir.path_join(fname)
@@ -2090,10 +2259,16 @@ func _capture_bug_frame_sample() -> Dictionary:
 		"prev_steer": snappedf(current_steer_norm, 0.001),
 		"yaw_rate_dps": snappedf(yaw_rate_deg, 0.1),
 		"nav_cmd": int(_last_expert_info.get("nav_cmd", 0)),
+		"dist_to_turn_m": float(_last_expert_info.get("dist_to_turn_m", 60.0)),
+		"lane_change_dir": int(_last_expert_info.get("lane_change_dir", 0)),
+		"is_two_way": bool(_last_expert_info.get("is_two_way", false)),
+		"gps_10m": _last_expert_info.get("gps_10m", [0.0, 10.0]),
+		"gps_25m": _last_expert_info.get("gps_25m", [0.0, 25.0]),
 		"waypoints": wps_arr,
 		"target_speed_mps": snappedf(float(_last_expert_info.get("target_speed_mps", 0.0)), 0.01),
 		"hazard": bool(_last_expert_info.get("hazard", false)),
 		"red_light": bool(_last_expert_info.get("red_light", false)),
+		"traffic_light_state": int(_last_expert_info.get("traffic_light_state", 0)),
 		"pedestrian_ahead": bool(_last_expert_info.get("pedestrian_ahead", false)),
 		"pedestrian_dist_m": snappedf(float(_last_expert_info.get("pedestrian_dist_m", 99.0)), 0.1),
 		"obstacle_type": str(_last_expert_info.get("obstacle_type", "none")),
@@ -2140,10 +2315,16 @@ func _write_bug_frame_to_disk(sample: Dictionary, report_id: String, reason: Str
 		"prev_steer": sample["prev_steer"],
 		"yaw_rate_dps": sample["yaw_rate_dps"],
 		"nav_cmd": sample["nav_cmd"],
+		"dist_to_turn_m": sample.get("dist_to_turn_m", 60.0),
+		"lane_change_dir": sample.get("lane_change_dir", 0),
+		"is_two_way": sample.get("is_two_way", false),
+		"gps_10m": sample.get("gps_10m", [0.0, 10.0]),
+		"gps_25m": sample.get("gps_25m", [0.0, 25.0]),
 		"waypoints": sample["waypoints"],
 		"target_speed_mps": sample["target_speed_mps"],
 		"hazard": sample["hazard"],
 		"red_light": sample["red_light"],
+		"traffic_light_state": sample.get("traffic_light_state", 0),
 		"pedestrian_ahead": sample["pedestrian_ahead"],
 		"pedestrian_dist_m": sample["pedestrian_dist_m"],
 		"obstacle_type": sample["obstacle_type"],
@@ -2338,20 +2519,22 @@ func _step_auto_rescue_watchdog(delta: float) -> void:
 	var lane_err: float = float(_last_expert_info.get("lane_error_m", 0.0))
 	var red_l: bool = bool(_last_expert_info.get("red_light", false))
 	var ped_a: bool = bool(_last_expert_info.get("pedestrian_ahead", false))
-	var obs_d: float = float(_last_expert_info.get("obstacle_dist_m", 99.0))
+	var obs_d: float = expert.last_obstacle_dist_m if expert != null else 99.0
+	var obs_t: String = str(_last_expert_info.get("obstacle_type", "none"))
 	var nav_c: int = int(_last_expert_info.get("nav_cmd", 0))
 
 	if not auto_teacher_rescue_active:
 		if _rescue_cooldown_t > 0.0:
 			return
-		# 1. Clear-road phantom brake (e.g. stuck on green light with false high hazard!)
-		if speed_kmh < 2.2 and not red_l and not ped_a and obs_d > 9.0:
+		var waiting_for_car: bool = (obs_t == "vehicle" and obs_d < 12.0)
+		# 1. Clear-road phantom brake (NEVER fire when legitimately stopped behind a car, pedestrian, or red light!)
+		if speed_kmh < 2.2 and not red_l and not ped_a and not waiting_for_car and obs_d > 9.0:
 			_stuck_clear_t += delta
 		else:
 			_stuck_clear_t = maxf(0.0, _stuck_clear_t - delta * 2.0)
 
-		# 2. General non-red-light deadlock (e.g. wedged near curb/corner)
-		if speed_kmh < 1.2 and not red_l and not ped_a:
+		# 2. General non-red-light deadlock (e.g. wedged near curb/corner; give traffic cars 18s to clear!)
+		if speed_kmh < 1.2 and not red_l and not ped_a and (not waiting_for_car or _stuck_any_t > 12.0):
 			_stuck_any_t += delta
 		else:
 			_stuck_any_t = maxf(0.0, _stuck_any_t - delta * 2.0)
@@ -2462,10 +2645,16 @@ func _write_live_feedback_frame(sample: Dictionary, tag: String) -> void:
 		"prev_steer": sample["prev_steer"],
 		"yaw_rate_dps": sample["yaw_rate_dps"],
 		"nav_cmd": sample["nav_cmd"],
+		"dist_to_turn_m": sample.get("dist_to_turn_m", 60.0),
+		"lane_change_dir": sample.get("lane_change_dir", 0),
+		"is_two_way": sample.get("is_two_way", false),
+		"gps_10m": sample.get("gps_10m", [0.0, 10.0]),
+		"gps_25m": sample.get("gps_25m", [0.0, 25.0]),
 		"waypoints": sample["waypoints"],
 		"target_speed_mps": sample["target_speed_mps"],
 		"hazard": sample["hazard"],
 		"red_light": sample["red_light"],
+		"traffic_light_state": sample.get("traffic_light_state", 0),
 		"pedestrian_ahead": sample["pedestrian_ahead"],
 		"pedestrian_dist_m": sample["pedestrian_dist_m"],
 		"obstacle_type": sample["obstacle_type"],
@@ -2639,7 +2828,7 @@ func _step_mistake_scorer(delta: float) -> void:
 
 	var ped_a: bool = bool(_last_expert_info.get("pedestrian_ahead", false))
 	var ped_d: float = float(_last_expert_info.get("pedestrian_dist_m", 99.0))
-	var obs_d: float = float(_last_expert_info.get("obstacle_dist_m", 99.0))
+	var obs_d: float = expert.last_obstacle_dist_m if expert != null else 99.0
 	var obs_type: String = str(_last_expert_info.get("obstacle_type", "none"))
 	var red_l: bool = bool(_last_expert_info.get("red_light", false))
 	var lane_err: float = float(_last_expert_info.get("lane_error_m", 0.0))
