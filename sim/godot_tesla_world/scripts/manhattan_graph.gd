@@ -21,6 +21,7 @@ var pois: Array[Dictionary] = []
 
 # Adjacency list: adj[u] = Array[Dictionary {to, edge_idx, dir_sign, legal, cost}]
 var adj: Array = []
+var legal_scc: Dictionary = {}
 var signal_node_ids: Array[int] = []
 var node_pad_radius: Array[float] = []
 
@@ -168,42 +169,92 @@ func load_gis(path: String = GIS_PATH) -> bool:
 		})
 
 	loaded = nodes.size() > 0 and edges.size() > 0
-	print("[ManhattanGraph] Loaded Midtown GIS: %d nodes, %d edges, %d buildings, %d parks, %d POIs" % [
-		nodes.size(), edges.size(), buildings.size(), parks.size(), pois.size()
+	if loaded:
+		_compute_legal_scc()
+	print("[ManhattanGraph] Loaded Midtown GIS: %d nodes (%d legal SCC), %d edges, %d buildings, %d parks, %d POIs" % [
+		nodes.size(), legal_scc.size(), edges.size(), buildings.size(), parks.size(), pois.size()
 	])
 	return loaded
 
 
-func find_nearest_node(pos: Vector3) -> int:
+func _compute_legal_scc() -> void:
+	## Identify the main strongly-connected legal road component so routes & map clicks NEVER
+	## land on 1-way dead-end stubs that would force wrong-way driving!
+	legal_scc.clear()
+	if nodes.is_empty():
+		return
+	var rev_adj: Array = []
+	rev_adj.resize(nodes.size())
+	for i in range(nodes.size()):
+		rev_adj[i] = []
+	for u in range(nodes.size()):
+		for nb in adj[u]:
+			if bool(nb["legal"]):
+				rev_adj[int(nb["to"])].append(u)
+	var seed_id: int = int(pois[0]["node_id"]) if not pois.is_empty() else 0
+	var vis_f: Dictionary = {seed_id: true}
+	var q: Array[int] = [seed_id]
+	while not q.is_empty():
+		var c: int = q.pop_back()
+		for nb in adj[c]:
+			if not bool(nb["legal"]):
+				continue
+			var nxt: int = int(nb["to"])
+			if not vis_f.has(nxt):
+				vis_f[nxt] = true
+				q.append(nxt)
+	var vis_r: Dictionary = {seed_id: true}
+	q = [seed_id]
+	while not q.is_empty():
+		var c: int = q.pop_back()
+		for prev_u in rev_adj[c]:
+			var pu: int = int(prev_u)
+			if not vis_r.has(pu):
+				vis_r[pu] = true
+				q.append(pu)
+	for nid in vis_f.keys():
+		if vis_r.has(nid):
+			legal_scc[nid] = true
+
+
+func find_nearest_node(pos: Vector3, require_scc: bool = true) -> int:
 	var best_id: int = 0
 	var best_d2: float = 1e18
+	var use_scc: bool = require_scc and not legal_scc.is_empty()
 	for n in nodes:
+		var nid: int = int(n["id"])
+		if use_scc and not legal_scc.has(nid):
+			continue
 		var dx: float = float(n["x"]) - pos.x
 		var dz: float = float(n["z"]) - pos.z
 		var d2: float = dx * dx + dz * dz
 		if d2 < best_d2:
 			best_d2 = d2
-			best_id = int(n["id"])
+			best_id = nid
 	return best_id
 
 
 func find_nearest_node_for_heading(pos: Vector3, fwd: Vector3) -> int:
-	## Pick the closest nearby intersection node slightly ahead of the car for clean route start!
-	var best_id: int = find_nearest_node(pos)
+	## Pick the closest nearby legal SCC intersection node slightly ahead of the car for clean route start!
+	var best_id: int = find_nearest_node(pos, true)
 	var best_score: float = 1e18
 	var f2 := Vector2(fwd.x, fwd.z)
 	if f2.length() > 0.1:
 		f2 = f2.normalized()
+	var use_scc: bool = not legal_scc.is_empty()
 	for n in nodes:
+		var nid: int = int(n["id"])
+		if use_scc and not legal_scc.has(nid):
+			continue
 		var rel := Vector2(float(n["x"]) - pos.x, float(n["z"]) - pos.z)
 		var d: float = rel.length()
-		if d > 130.0:
+		if d > 150.0:
 			continue
 		var align: float = rel.normalized().dot(f2) if d > 2.0 else 1.0
 		var score: float = d - (18.0 * align)
 		if score < best_score:
 			best_score = score
-			best_id = int(n["id"])
+			best_id = nid
 	return best_id
 
 
@@ -416,6 +467,9 @@ func compute_route(start_node: int, goal_node: int, lane_idx: int = 0) -> Dictio
 
 		var cur_g: float = float(g_score.get(cur, 1e18))
 		for nb in adj[cur]:
+			# STRICT NYC ONE-WAY ENFORCEMENT: NEVER route the wrong way down a one-way street!
+			if not bool(nb["legal"]):
+				continue
 			var nxt: int = int(nb["to"])
 			var step_cost: float = float(nb["cost"])
 			# Small turn smoothness preference when continuing straight along the same street

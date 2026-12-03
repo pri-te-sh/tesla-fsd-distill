@@ -171,11 +171,12 @@ class Midtown8CamSeqDataset(Dataset):
         seq_len: int = 6,
         stride: int = 2,
         augment: bool = False,
-        speed_dropout: float = 0.25,
+        speed_dropout: float = 0.45,
     ) -> None:
         self.records = records
         self.frame_cache = frame_cache
         self.seq_len = seq_len
+        self.augment = augment
         self.speed_dropout = speed_dropout if augment else 0.0
 
         self.starts: list[int] = []
@@ -205,6 +206,8 @@ class Midtown8CamSeqDataset(Dataset):
                     for r in clip
                 )
 
+                is_twoway = any("godot_fsd_v2_3_twoway" in str(r.get("cameras", {}).get("front_main", "")) for r in clip)
+
                 w = 1.0
                 if has_turn:
                     w = max(w, 4.8)
@@ -214,6 +217,9 @@ class Midtown8CamSeqDataset(Dataset):
                     w = max(w, 2.2)
                 if is_r2:
                     w *= 1.5
+                if is_twoway:
+                    # Boost Two-Way Double-Yellow + Grab3D streetscape & realistic pedestrian clips!
+                    w *= 2.2
 
                 if has_bug:
                     groups.append("bug")
@@ -252,6 +258,9 @@ class Midtown8CamSeqDataset(Dataset):
     def __getitem__(self, idx: int) -> dict[str, torch.Tensor]:
         s = self.starts[idx]
         drop_spd = self.speed_dropout > 0.0 and random.random() < self.speed_dropout
+        # Counterfactual "green-light launch" augmentation: on 35% of CLEAR clips, feed stopped speed
+        # (0.0-1.5 km/h) so the Hazard Head CANNOT learn the causal-confusion shortcut (speed<3 -> hazard=1)!
+        fake_stopped_launch = self.augment and (not drop_spd) and random.random() < 0.35
 
         seq_ego, seq_wps, seq_wpm, seq_spd, seq_haz, seq_ped, seq_turn, seq_ctrl, seq_scls = (
             [], [], [], [], [], [], [], [], []
@@ -259,7 +268,22 @@ class Midtown8CamSeqDataset(Dataset):
         seq_pen_w, seq_has_bad, seq_bad_st, seq_bad_haz = [], [], [], []
         for k in range(self.seq_len):
             r = self.records[s + k]
-            spd_in = 0.0 if drop_spd else float(r["speed_kmh"])
+            # Physical-only hazard target (decoupled from red_light which core.rs already enforces!):
+            # Prevents stopped red-light frames from poisoning the vision Hazard Head into green-light deadlocks!
+            is_red_only = (
+                bool(r.get("red_light", False))
+                and not bool(r.get("pedestrian_ahead", False))
+                and str(r.get("obstacle_type", "none")) in ("none", "red_light")
+            )
+            phys_haz = bool(r.get("hazard", False)) and (not is_red_only)
+
+            raw_spd = float(r["speed_kmh"])
+            if drop_spd:
+                spd_in = 0.0
+            elif fake_stopped_launch and not phys_haz:
+                spd_in = random.uniform(0.0, 1.5)
+            else:
+                spd_in = raw_spd
             nav_c = int(r["nav_cmd"])
             prev_st = float(r["prev_steer"])
             yaw_r = float(r["yaw_rate_dps"])
@@ -272,8 +296,12 @@ class Midtown8CamSeqDataset(Dataset):
                 # Legacy feedback frame missing raw waypoints: DO NOT distort the Pure Pursuit
                 # waypoint head with synthetic constant-curvature arcs; train hazard/speed/aux_steer only!
                 seq_wpm.append([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
-            seq_spd.append([float(r["target_speed_mps"])])
-            seq_haz.append(1.0 if r.get("hazard", False) else 0.0)
+            tgt_spd = float(r["target_speed_mps"])
+            # When stopped ONLY for red_light with clear physical road, don't teach target_speed=0 at low speed either!
+            if is_red_only and tgt_spd < 1.0:
+                tgt_spd = 7.5
+            seq_spd.append([tgt_spd])
+            seq_haz.append(1.0 if phys_haz else 0.0)
             seq_ped.append(1.0 if r.get("pedestrian_ahead", False) else 0.0)
             cln_st = float(r["clean_steer"])
             seq_turn.append(1.0 if (nav_c != 0 or abs(cln_st) >= 0.18) else 0.0)
@@ -292,7 +320,7 @@ class Midtown8CamSeqDataset(Dataset):
             else:
                 seq_has_bad.append(0.0)
                 seq_bad_st.append(cln_st)
-                seq_bad_haz.append(1.0 if r.get("hazard", False) else 0.0)
+                seq_bad_haz.append(1.0 if phys_haz else 0.0)
 
         return {
             "images_u8": self.frame_cache[s : s + self.seq_len],
@@ -498,7 +526,12 @@ def eval_mistake_audit(
             r = bug_rows[i]
             mtype = str(r.get("mistake_type", r.get("bug_reason", "fsd_issue")))
             gt_st = float(r["clean_steer"])
-            gt_haz = 1.0 if r.get("hazard", False) else 0.0
+            is_red_only = (
+                bool(r.get("red_light", False))
+                and not bool(r.get("pedestrian_ahead", False))
+                and str(r.get("obstacle_type", "none")) in ("none", "red_light")
+            )
+            gt_haz = 1.0 if (bool(r.get("hazard", False)) and not is_red_only) else 0.0
             gt_spd = float(r["target_speed_mps"])
             gt_lat4 = np.array([float(pt[0]) for pt in r["waypoints"][:4]], dtype=np.float32)
 

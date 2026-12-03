@@ -120,6 +120,8 @@ var _fsd_ribbon_inst: MeshInstance3D = null
 var _cli_collect_target: int = 0
 var _cli_collect_seq_id: int = 0
 var _cli_dagger_r2: bool = false
+var _cli_collect_twoway: bool = false
+var _cli_twoway_idx: int = 0
 var _cli_r2_stuck_t: float = 0.0
 var _cli_eval_duration_s: float = 0.0
 var _cli_eval_elapsed_s: float = 0.0
@@ -805,6 +807,29 @@ func _parse_cli_automation_args() -> void:
 				autopilot_status = "EXPERT DAgger COLLECT"
 				DirAccess.make_dir_recursive_absolute(_fsd_v2_dir.path_join("frames"))
 				print("[FSD-COLLECT] Starting automated DAgger collection target=%d -> %s" % [_cli_collect_target, _fsd_v2_dir])
+		elif arg.begins_with("--collect-twoway="):
+			_cli_collect_target = int(arg.split("=")[1])
+			if _cli_collect_target > 0:
+				_cli_collect_twoway = true
+				Engine.time_scale = 2.0
+				expert_enabled = true
+				expert.dagger_noise_enabled = true
+				recording_enabled = true
+				autopilot_status = "TWO-WAY + GRAB3D EXPERT COLLECT"
+				var proj_tw: String = ProjectSettings.globalize_path("res://")
+				_fsd_v2_dir = proj_tw.path_join("../../data/godot_fsd_v2_3_twoway").simplify_path()
+				DirAccess.make_dir_recursive_absolute(_fsd_v2_dir.path_join("frames"))
+				# Start right on Bryant Park / W 42nd St two-way corridor toward Grand Central!
+				if world_ref != null and world_ref.get("graph") != null:
+					var g_tw: ManhattanGraph = world_ref.get("graph")
+					var sp_tw: Dictionary = g_tw.get_spawn_transform_near_poi("bryant_park")
+					if sp_tw.has("transform"):
+						_pending_teleport_xform = sp_tw["transform"]
+						_pending_custom_teleport = true
+					var gct: Dictionary = g_tw.get_poi_by_id("grand_central")
+					if not gct.is_empty():
+						expert.set_destination_node(int(gct["node_id"]), str(gct["name"]))
+				print("[FSD-TWOWAY] Starting Two-Way + Grab3D Expert collection target=%d -> %s" % [_cli_collect_target, _fsd_v2_dir])
 		elif arg.begins_with("--dagger-r2="):
 			_cli_collect_target = int(arg.split("=")[1])
 			if _cli_collect_target > 0:
@@ -1765,17 +1790,39 @@ func _record_fsd_v2_snapshot() -> void:
 			_skipped_stationary_gap = false
 		_consecutive_stopped_recorded = 0
 
-	# Cycle lighting presets across Golden Hour / Noon / Night so vision generalizes across all 3!
-	var light_every: int = 200 if _cli_dagger_r2 else 400
+	# Cycle lighting presets & two-way Midtown corridors so vision masters ALL double-yellow streets + Grab3D!
+	var light_every: int = 200 if (_cli_dagger_r2 or _cli_collect_twoway) else 400
 	if world_ref != null and recorded_frames > 0 and (recorded_frames % light_every) == 0:
 		var next_l: int = (int(world_ref.get("lighting_preset_index")) + 1) % 3
 		world_ref.call("apply_lighting_preset", next_l)
 		_cli_collect_seq_id += 1
+		if _cli_collect_twoway and world_ref.get("graph") != null:
+			var g_tw: ManhattanGraph = world_ref.get("graph")
+			# Rotate across ALL major two-way double-yellow Midtown corridors!
+			var tw_pairs: Array = [
+				["bryant_park", "grand_central"],      # W/E 42nd St (two-way)
+				["grand_central", "bryant_park"],      # E/W 42nd St opposite dir
+				["empire_state", "herald_sq"],         # W 34th St (two-way)
+				["herald_sq", "chrysler"],             # E 34th St + Park Ave (two-way)
+				["central_park_s", "columbus_circle"], # Central Park South & 57th St (two-way)
+				["columbus_circle", "moma"],           # 57th St / 5th Ave -> legal MoMA!
+				["chrysler", "times_square"],          # 42nd St westbound + Broadway/7th Ave
+			]
+			_cli_twoway_idx = (_cli_twoway_idx + 1) % tw_pairs.size()
+			var pair: Array = tw_pairs[_cli_twoway_idx]
+			var sp_n: Dictionary = g_tw.get_spawn_transform_near_poi(str(pair[0]))
+			if sp_n.has("transform"):
+				_pending_teleport_xform = sp_n["transform"]
+				_pending_custom_teleport = true
+				_post_teleport_skip = 6
+			var dst_p: Dictionary = g_tw.get_poi_by_id(str(pair[1]))
+			if not dst_p.is_empty():
+				expert.set_destination_node(int(dst_p["node_id"]), str(dst_p["name"]))
 
 	recorded_frames += 1
 	var fid: String = "%s_s%02d_f%05d" % [_rec_run_id, _cli_collect_seq_id, recorded_frames]
 	var cam_rel_paths: Dictionary = {}
-	var rel_root: String = "data/godot_fsd_v2_3_r2" if _cli_dagger_r2 else "data/godot_fsd_v2_3_midtown"
+	var rel_root: String = "data/godot_fsd_v2_3_twoway" if _cli_collect_twoway else ("data/godot_fsd_v2_3_r2" if _cli_dagger_r2 else "data/godot_fsd_v2_3_midtown")
 
 	for cname in FSD_CAMERAS:
 		var vp: SubViewport = cam_viewports[cname]

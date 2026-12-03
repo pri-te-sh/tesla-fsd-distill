@@ -38,6 +38,9 @@ MANIFESTS=(data/godot_fsd_v2_3_midtown/manifest.jsonl)
 if [[ -f data/godot_fsd_v2_3_r2/manifest.jsonl ]]; then
   MANIFESTS+=(data/godot_fsd_v2_3_r2/manifest.jsonl)
 fi
+if [[ -f data/godot_fsd_v2_3_twoway/manifest.jsonl ]]; then
+  MANIFESTS+=(data/godot_fsd_v2_3_twoway/manifest.jsonl)
+fi
 
 uv run python -u -m autopilot.train_fsd_v2_3_manhattan \
   --sim-manifests "${MANIFESTS[@]}" \
