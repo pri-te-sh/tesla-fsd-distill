@@ -988,6 +988,26 @@ func should_stop_for_light(pos: Vector3, dir: Vector3) -> bool:
 	return fwd_dist > 11.0 and fwd_dist < 22.0 and lat_dist < 8.5
 
 
+func is_running_red_light(pos: Vector3, dir: Vector3) -> bool:
+	## True ONLY when the signal for `dir` is SOLID RED (not green or yellow!) AND the car
+	## has actually crossed past the stop line into the intersection box (fwd_dist < 10.5m).
+	if graph == null or not graph.loaded:
+		return false
+	var ave: bool = is_dir_avenue(dir)
+	var is_solid_red: bool = (signal_timer >= 14.0) if ave else (signal_timer < 14.0)
+	if not is_solid_red:
+		return false
+	var nid: int = graph.find_nearest_node(pos + dir * 4.0)
+	if not bool(graph.nodes[nid]["signal"]):
+		return false
+	var inter: Vector3 = graph.nodes[nid]["pos"]
+	var to_inter: Vector3 = inter - pos
+	to_inter.y = 0.0
+	var fwd_dist: float = to_inter.dot(dir)
+	var lat_dist: float = absf(to_inter.cross(dir).y)
+	return fwd_dist > -3.5 and fwd_dist < 10.2 and lat_dist < 7.5
+
+
 func get_nearby_vehicle_count(pos: Vector3, radius: float = 55.0) -> int:
 	var count := 0
 	for car in _traffic_cars:

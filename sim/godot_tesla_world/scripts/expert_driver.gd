@@ -230,11 +230,28 @@ func _recompute_route_from_car() -> void:
 	if res.is_empty() or res["polyline"].size() < 2:
 		return
 
-	# Prepend car's current position cleanly if slightly behind start node
+	# Prepend car's current position cleanly into raw_pts[0] if mid-block so lane_err never
+	# spikes to 20-50m while approaching the first intersection node!
 	var raw_pts: Array[Vector3] = res["polyline"]
-	nav_route_pts = raw_pts
+	var car_p := Vector3(car.global_position.x, 0.02, car.global_position.z)
+	var d_start: float = car_p.distance_to(raw_pts[0])
+	var stitched: Array[Vector3] = []
+	var added_n: int = 0
+	if d_start > 3.0 and d_start < 120.0:
+		var steps: int = maxi(1, int(ceilf(d_start / 2.5)))
+		for k in range(steps):
+			stitched.append(car_p.lerp(raw_pts[0], float(k) / float(steps)))
+		added_n = stitched.size()
+	stitched.append_array(raw_pts)
+	nav_route_pts = stitched
 	nav_turns = res["turns"]
+	if added_n > 0:
+		for t in nav_turns:
+			t["poly_idx"] = int(t.get("poly_idx", 0)) + added_n
 	nav_lane_changes = res.get("lane_changes", [])
+	if added_n > 0:
+		for lc in nav_lane_changes:
+			lc["poly_idx"] = int(lc.get("poly_idx", 0)) + added_n
 	nav_node_ids = res["node_ids"]
 	nav_edge_ids = res["edge_ids"]
 	_advance_route_index()

@@ -1188,10 +1188,11 @@ func _physics_process(delta: float) -> void:
 			else:
 				reverse_val = 1.0
 
-	# Smooth Chill-Mode EV throttle, brake, and steering actuators (eliminates jerky ON/OFF surges!)
+	# Smooth Chill-Mode EV throttle & gentle braking — but INSTANT Tesla AEB bypass on emergency stops!
 	var thr_rate: float = 1.9 if (autopilot_enabled or expert_enabled) else 3.8
-	var brk_rate: float = 3.4 if (autopilot_enabled or expert_enabled) else 5.5
-	var str_rate: float = 2.0 if (autopilot_enabled or expert_enabled) else 2.5
+	var is_emergency_brake: bool = brake_val >= 0.40 or _ap_hazard_prob >= 0.68
+	var brk_rate: float = 18.0 if is_emergency_brake else (3.2 if (autopilot_enabled or expert_enabled) else 5.5)
+	var str_rate: float = 2.1 if (autopilot_enabled or expert_enabled) else 2.5
 	steering = move_toward(steering, target_steer_godot, delta * str_rate)
 	current_steer_norm = clampf(-steering / max_steer_rad, -1.0, 1.0)
 	current_throttle = move_toward(current_throttle, throttle_val, delta * thr_rate)
@@ -2496,9 +2497,9 @@ func _step_mistake_scorer(delta: float) -> void:
 	var nav_c: int = int(_last_expert_info.get("nav_cmd", 0))
 
 	# --- 1. MISTAKE PENALTIES (auto-logged to data/fsd_bug_reports/ with high penalty_weight!) ---
-	# A. Pedestrian Hit (-100 pts, 6.0x training penalty)
-	if ped_d < 1.15 and speed_kmh > 2.5 and _pen_ped_cd <= 0.0:
-		_pen_ped_cd = 4.0
+	# A. Pedestrian Hit (-100 pts, 6.0x training penalty) — require real moving contact (>4.5 km/h), not stationary crosswalk creep!
+	if ped_d < 0.75 and speed_kmh > 4.5 and _pen_ped_cd <= 0.0:
+		_pen_ped_cd = 8.0
 		_record_mistake_penalty("pedestrian", 100, 6.0, "PEDESTRIAN HIT!", true, "pedestrian_hit")
 
 	# B. Vehicle Collision (-75 pts, 5.0x training penalty)
@@ -2521,9 +2522,15 @@ func _step_mistake_scorer(delta: float) -> void:
 	else:
 		_curb_off_t = 0.0
 
-	# D. Red-Light Violation (-40 pts, 4.0x training penalty)
-	if red_l and speed_kmh > 16.0 and current_brake < 0.25 and _pen_red_cd <= 0.0:
-		_pen_red_cd = 5.0
+	# D. True Red-Light Violation (-40 pts, 4.0x training penalty) — ONLY when crossing stop line on SOLID RED!
+	var running_red: bool = false
+	if world_ref != null and world_ref.has_method("is_running_red_light"):
+		var fwd_r: Vector3 = global_transform.basis.z
+		fwd_r.y = 0.0
+		if fwd_r.length() > 0.1:
+			running_red = world_ref.is_running_red_light(global_position, fwd_r.normalized())
+	if running_red and speed_kmh > 12.0 and _pen_red_cd <= 0.0:
+		_pen_red_cd = 6.0
 		_record_mistake_penalty("red_light", 40, 4.0, "RED LIGHT VIOLATION!", true, "red_light_run")
 
 	# --- 2. IMPROVEMENT REWARDS (+pts for clean mastery, +15 bonus if improving a prior mistake!) ---
