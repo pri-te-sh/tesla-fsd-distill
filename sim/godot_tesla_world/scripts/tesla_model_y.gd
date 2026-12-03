@@ -1921,7 +1921,8 @@ func _capture_bug_frame_sample() -> Dictionary:
 		cam_imgs[cname] = img.duplicate()
 
 	var wps_arr: Array = []
-	for wp in _last_expert_info.get("waypoints", []):
+	var wps_src: Variant = _last_expert_info.get("waypoints_ego", _last_expert_info.get("waypoints", []))
+	for wp in wps_src:
 		wps_arr.append([snappedf(wp.x, 0.01), snappedf(wp.y, 0.01)])
 
 	return {

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import random
 import time
 from collections import Counter
@@ -225,8 +226,8 @@ class Midtown8CamSeqDataset(Dataset):
         s = self.starts[idx]
         drop_spd = self.speed_dropout > 0.0 and random.random() < self.speed_dropout
 
-        seq_ego, seq_wps, seq_spd, seq_haz, seq_ped, seq_turn, seq_ctrl, seq_scls = (
-            [], [], [], [], [], [], [], []
+        seq_ego, seq_wps, seq_wpm, seq_spd, seq_haz, seq_ped, seq_turn, seq_ctrl, seq_scls = (
+            [], [], [], [], [], [], [], [], []
         )
         seq_pen_w, seq_has_bad, seq_bad_st, seq_bad_haz = [], [], [], []
         for k in range(self.seq_len):
@@ -238,6 +239,11 @@ class Midtown8CamSeqDataset(Dataset):
             seq_ego.append(encode_ego_state(spd_in, nav_c, prev_st, yaw_r))
 
             seq_wps.append(r["waypoints"])
+            if bool(r.get("_has_real_wps", True)):
+                seq_wpm.append([1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0])
+            else:
+                # Legacy feedback frame missing raw waypoints: supervise near-field Pure Pursuit arc only
+                seq_wpm.append([0.55, 0.70, 0.70, 0.35, 0.0, 0.0, 0.0, 0.0])
             seq_spd.append([float(r["target_speed_mps"])])
             seq_haz.append(1.0 if r.get("hazard", False) else 0.0)
             seq_ped.append(1.0 if r.get("pedestrian_ahead", False) else 0.0)
@@ -263,6 +269,7 @@ class Midtown8CamSeqDataset(Dataset):
             "images_u8": self.frame_cache[s : s + self.seq_len],
             "ego_state": torch.tensor(seq_ego, dtype=torch.float32),
             "waypoints": torch.tensor(seq_wps, dtype=torch.float32),
+            "wp_mask": torch.tensor(seq_wpm, dtype=torch.float32),
             "target_speed": torch.tensor(seq_spd, dtype=torch.float32),
             "hazard": torch.tensor(seq_haz, dtype=torch.float32),
             "ped_ahead": torch.tensor(seq_ped, dtype=torch.float32),
@@ -285,6 +292,7 @@ def midtown_sequence_loss(
     imgs = gpu_preprocess_sim_images(batch["images_u8"].to(device), augment=augment)
     ego = batch["ego_state"].to(device)
     gt_wps = batch["waypoints"].to(device)
+    wp_mask_seq = batch["wp_mask"].to(device)
     gt_spd = batch["target_speed"].to(device)
     gt_haz = batch["hazard"].to(device)
     gt_ped = batch["ped_ahead"].to(device)
@@ -315,9 +323,11 @@ def midtown_sequence_loss(
         pen_w = pen_w_seq[:, t].contiguous()             # 1.0 normal, up to 6.0x on penalized mistakes!
         turn_w = (1.0 + 1.5 * gt_turn[:, t].contiguous()) * pen_w
         ped_w = (1.0 + 2.5 * gt_ped[:, t].contiguous()) * pen_w
+        wpm = wp_mask_seq[:, t].contiguous().unsqueeze(-1)  # [B, 8, 1]
+        eff_wp_w = wp_weights * wpm
 
         diff_wps = F.smooth_l1_loss(pred_wps, gt_wps[:, t].contiguous(), reduction="none")
-        per_b_wp = 2.8 * (diff_wps[:, :, 0:1] * wp_weights).mean(dim=(1, 2)) + 0.6 * (diff_wps[:, :, 1:2] * wp_weights).mean(dim=(1, 2))
+        per_b_wp = 2.8 * (diff_wps[:, :, 0:1] * eff_wp_w).mean(dim=(1, 2)) + 0.6 * (diff_wps[:, :, 1:2] * eff_wp_w).mean(dim=(1, 2))
         l_wp = (per_b_wp * turn_w).mean()
 
         per_b_spd = F.smooth_l1_loss(pred_spd, gt_spd[:, t].contiguous(), reduction="none").squeeze(-1)
@@ -413,43 +423,64 @@ def eval_mistake_audit(
     bug_rows: list[dict[str, Any]],
     frame_cache: torch.Tensor,
     device: torch.device,
+    batch_size: int = 32,
 ) -> dict[str, Any]:
-    """Evaluate model directly on every penalized mistake clip to measure true Before->After Improvement Score."""
-    if not bug_rows:
+    """Batched evaluation on every penalized mistake clip to measure true Before->After Improvement Score."""
+    valid_idx = [
+        i
+        for i, r in enumerate(bug_rows)
+        if isinstance(r.get("waypoints"), list) and len(r["waypoints"]) == 8
+    ]
+    if not valid_idx:
         return {"n_frames": 0, "by_type": {}}
     model.eval()
     by_type: dict[str, dict[str, float]] = {}
-    for i, r in enumerate(bug_rows):
-        mtype = str(r.get("mistake_type", r.get("bug_reason", "fsd_issue")))
-        img_u8 = frame_cache[i : i + 1].unsqueeze(1).to(device)  # [1, 1, 8, 3, H, W]
+    for start in range(0, len(valid_idx), batch_size):
+        chunk = valid_idx[start : start + batch_size]
+        b = len(chunk)
+        img_u8 = frame_cache[chunk].unsqueeze(1).to(device)  # [B, 1, 8, 3, H, W]
         imgs = gpu_preprocess_sim_images(img_u8, augment=False)[:, 0]
         ego = torch.tensor(
-            [encode_ego_state(float(r["speed_kmh"]), int(r["nav_cmd"]), float(r["prev_steer"]), float(r["yaw_rate_dps"]))],
+            [
+                encode_ego_state(
+                    float(bug_rows[i]["speed_kmh"]),
+                    int(bug_rows[i]["nav_cmd"]),
+                    float(bug_rows[i]["prev_steer"]),
+                    float(bug_rows[i]["yaw_rate_dps"]),
+                )
+                for i in chunk
+            ],
             dtype=torch.float32,
             device=device,
         )
-        h = torch.zeros(1, GRU_HIDDEN_DIM, dtype=torch.float32, device=device)
+        h = torch.zeros(b, GRU_HIDDEN_DIM, dtype=torch.float32, device=device)
         pred_wps, pred_spd, pred_haz_l, pred_ctrl, _, _ = model.encode_step_with_aux(imgs, ego, h)
 
-        gt_st = float(r["clean_steer"])
-        gt_haz = 1.0 if r.get("hazard", False) else 0.0
-        gt_spd = float(r["target_speed_mps"])
-        gt_wps = torch.tensor(r["waypoints"], dtype=torch.float32, device=device)
+        pred_st_cpu = pred_ctrl[:, 0].detach().cpu().tolist()
+        pred_haz_cpu = torch.sigmoid(pred_haz_l[:, 0]).detach().cpu().tolist()
+        pred_spd_cpu = pred_spd[:, 0].detach().cpu().tolist()
+        pred_wps_cpu = pred_wps[:, :4, 0].detach().cpu().numpy()
 
-        st_err = abs(float(pred_ctrl[0, 0].item()) - gt_st)
-        haz_prob = float(torch.sigmoid(pred_haz_l[0, 0]).item())
-        haz_err = abs(haz_prob - gt_haz)
-        spd_err = abs(float(pred_spd[0, 0].item()) - gt_spd)
-        lat_err = float((pred_wps[0, :4, 0] - gt_wps[:4, 0]).abs().mean().item())
-        # Combined frame mistake cost (lower = safer / closer to Expert Teacher)
-        frame_cost = 2.0 * st_err + 1.5 * haz_err + 0.25 * lat_err + 0.15 * spd_err
+        for bi, i in enumerate(chunk):
+            r = bug_rows[i]
+            mtype = str(r.get("mistake_type", r.get("bug_reason", "fsd_issue")))
+            gt_st = float(r["clean_steer"])
+            gt_haz = 1.0 if r.get("hazard", False) else 0.0
+            gt_spd = float(r["target_speed_mps"])
+            gt_lat4 = np.array([float(pt[0]) for pt in r["waypoints"][:4]], dtype=np.float32)
 
-        st = by_type.setdefault(mtype, {"n": 0.0, "st_err": 0.0, "haz_err": 0.0, "lat_err": 0.0, "cost": 0.0})
-        st["n"] += 1.0
-        st["st_err"] += st_err
-        st["haz_err"] += haz_err
-        st["lat_err"] += lat_err
-        st["cost"] += frame_cost
+            st_err = abs(float(pred_st_cpu[bi]) - gt_st)
+            haz_err = abs(float(pred_haz_cpu[bi]) - gt_haz)
+            spd_err = abs(float(pred_spd_cpu[bi]) - gt_spd)
+            lat_err = float(np.abs(pred_wps_cpu[bi] - gt_lat4).mean())
+            frame_cost = 2.0 * st_err + 1.5 * haz_err + 0.25 * lat_err + 0.15 * spd_err
+
+            st = by_type.setdefault(mtype, {"n": 0.0, "st_err": 0.0, "haz_err": 0.0, "lat_err": 0.0, "cost": 0.0})
+            st["n"] += 1.0
+            st["st_err"] += st_err
+            st["haz_err"] += haz_err
+            st["lat_err"] += lat_err
+            st["cost"] += frame_cost
 
     summary: dict[str, Any] = {}
     tot_cost, tot_n = 0.0, 0.0
@@ -471,9 +502,40 @@ def eval_mistake_audit(
     }
 
 
+def synthesize_ackermann_waypoints(clean_steer: float) -> list[list[float]]:
+    """Reconstruct physically accurate near-field Ackermann arc waypoints from clean_steer
+    (Model Y wheelbase=2.89m, max_steer=0.48 rad) for legacy feedback clips captured before
+    the waypoints_ego key fix, straightening smoothly after 90 degrees."""
+    wheel_rad = max(-1.0, min(1.0, float(clean_steer))) * 0.48
+    kappa = math.tan(wheel_rad) / 2.89
+    arc_dists = [2.5, 5.0, 8.0, 11.5, 15.5, 20.0, 25.0, 30.0]
+    wps: list[list[float]] = []
+    if abs(kappa) < 1e-4:
+        for s in arc_dists:
+            wps.append([0.0, round(s, 3)])
+        return wps
+    max_s_curve = (math.pi * 0.5) / abs(kappa)
+    sign_k = 1.0 if kappa > 0.0 else -1.0
+    for s in arc_dists:
+        if s <= max_s_curve:
+            theta = kappa * s
+            x = (1.0 - math.cos(theta)) / kappa
+            z = math.sin(theta) / kappa
+        else:
+            # Completed 90-deg turn: continue straight along perpendicular street
+            x_end = 1.0 / kappa
+            z_end = abs(1.0 / kappa)
+            rem = s - max_s_curve
+            x = x_end + sign_k * rem
+            z = z_end
+        wps.append([round(x, 3), round(z, 3)])
+    return wps
+
+
 def load_midtown_manifests(paths: list[Path]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     fixed_nav = 0
+    synthesized_wp = 0
     for src_idx, p in enumerate(paths):
         if not p.exists():
             print(f"[warn] Missing sim manifest: {p}")
@@ -485,13 +547,22 @@ def load_midtown_manifests(paths: list[Path]) -> list[dict[str, Any]]:
                 if not line:
                     continue
                 r = json.loads(line)
+                wps = r.get("waypoints", [])
+                has_real_wps = isinstance(wps, list) and len(wps) == 8 and all(
+                    isinstance(pt, list) and len(pt) == 2 for pt in wps
+                )
+                if not has_real_wps:
+                    r["waypoints"] = synthesize_ackermann_waypoints(float(r.get("clean_steer", 0.0)))
+                    r["_has_real_wps"] = False
+                    synthesized_wp += 1
+                else:
+                    r["_has_real_wps"] = True
                 if all(c in r.get("cameras", {}) and (PROJECT_ROOT / r["cameras"][c]).exists() for c in FSD_8_CAMERAS):
                     r["_src"] = src_idx
                     # Reconcile any un-cued sharp route turns (e.g. turn at node 0) so nav_cmd never conflicts with waypoints!
-                    wps = r.get("waypoints", [])
-                    if int(r.get("nav_cmd", 0)) == 0 and len(wps) >= 8:
-                        lat_mid = float(wps[5][0])
-                        lat_far = float(wps[7][0])
+                    if has_real_wps and int(r.get("nav_cmd", 0)) == 0:
+                        lat_mid = float(r["waypoints"][5][0])
+                        lat_far = float(r["waypoints"][7][0])
                         if lat_far <= -5.5 or lat_mid <= -3.8:
                             r["nav_cmd"] = -1
                             fixed_nav += 1
@@ -501,6 +572,8 @@ def load_midtown_manifests(paths: list[Path]) -> list[dict[str, Any]]:
                     rows.append(r)
                     cnt += 1
         print(f"Loaded {cnt} 8-cam Midtown frames from {p}")
+    if synthesized_wp > 0:
+        print(f"Recovered {synthesized_wp} legacy feedback frames via near-field Ackermann arc synthesis (wp_mask=near-only)")
     if fixed_nav > 0:
         print(f"Reconciled {fixed_nav} sharp-turn frames with missing nav_cmd from route geometry")
     return rows
@@ -509,19 +582,26 @@ def load_midtown_manifests(paths: list[Path]) -> list[dict[str, Any]]:
 def split_stratified_sequences(
     sim_rows: list[dict[str, Any]], val_frac: float = 0.16
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Hold out whole unseen driving sequences covering Left turns, Right turns, straight blocks & all lighting."""
+    """Hold out whole unseen base Midtown sequences covering Left turns, Right turns & straight blocks,
+    while keeping 100% of user-flagged / auto-rescued bug reports & live feedback sequences in train!"""
     by_key: dict[tuple[int, int], list[dict[str, Any]]] = {}
     for r in sim_rows:
         key = (int(r["_src"]), int(r.get("seq_id", 0)))
         by_key.setdefault(key, []).append(r)
 
     keys = sorted(by_key.keys())
-    left_keys = [k for k in keys if sum(1 for r in by_key[k] if int(r.get("nav_cmd", 0)) == -1) >= 15]
-    right_keys = [k for k in keys if sum(1 for r in by_key[k] if int(r.get("nav_cmd", 0)) == 1) >= 15]
-    other_keys = [k for k in keys if k not in left_keys and k not in right_keys]
+    base_keys = [
+        k
+        for k in keys
+        if not any(bool(r.get("is_bug_report", False)) or bool(r.get("is_live_feedback", False)) for r in by_key[k])
+    ]
+    left_keys = [k for k in base_keys if sum(1 for r in by_key[k] if int(r.get("nav_cmd", 0)) == -1) >= 15]
+    right_keys = [k for k in base_keys if sum(1 for r in by_key[k] if int(r.get("nav_cmd", 0)) == 1) >= 15]
+    other_keys = [k for k in base_keys if k not in left_keys and k not in right_keys]
 
+    base_total_n = sum(len(by_key[k]) for k in base_keys)
     val_keys: set[tuple[int, int]] = set()
-    target_val_n = max(120, int(len(sim_rows) * val_frac))
+    target_val_n = max(180, int(base_total_n * val_frac))
     val_n = 0
 
     def _pick(pool: list[tuple[int, int]], max_take: int) -> None:
