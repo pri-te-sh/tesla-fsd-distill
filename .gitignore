@@ -26,3 +26,4 @@ artifacts/tesla8/*
 artifacts/fsd_v2/*
 !artifacts/fsd_v2/*_fp16.onnx
 !artifacts/fsd_v2/*.json
+artifacts/fsd_v2/backups/

@@ -179,7 +179,8 @@ class Midtown8CamSeqDataset(Dataset):
         self.speed_dropout = speed_dropout if augment else 0.0
 
         self.starts: list[int] = []
-        self.sample_weights: list[float] = []
+        raw_weights: list[float] = []
+        groups: list[str] = []  # "base", "bug", "fb"
         for i in range(0, len(records) - seq_len + 1, stride):
             seq0 = records[i].get("seq_id", 0)
             src0 = records[i].get("_src", 0)
@@ -206,18 +207,44 @@ class Midtown8CamSeqDataset(Dataset):
 
                 w = 1.0
                 if has_turn:
-                    w = max(w, 5.2)
+                    w = max(w, 4.8)
                 if has_ped:
-                    w = max(w, 4.5)
+                    w = max(w, 4.2)
                 if has_rec:
-                    w = max(w, 2.4)
+                    w = max(w, 2.2)
                 if is_r2:
-                    w *= 1.6
-                if has_fb:
-                    w = max(w, 3.2)
+                    w *= 1.5
+
                 if has_bug:
-                    w = max(w, 8.0)
-                self.sample_weights.append(w)
+                    groups.append("bug")
+                    raw_weights.append(max(1.0, w))
+                elif has_fb:
+                    groups.append("fb")
+                    raw_weights.append(max(1.0, w))
+                else:
+                    groups.append("base")
+                    raw_weights.append(w)
+
+        # Group-budgeted normalization: GUARANTEES clean Midtown + DAgger R2 keeps >= 65%
+        # of every epoch so accumulated bug reports / live feedback can NEVER cause catastrophic forgetting!
+        has_bug_g = any(g == "bug" for g in groups)
+        has_fb_g = any(g == "fb" for g in groups)
+        budget = {"base": 1.0, "bug": 0.0, "fb": 0.0}
+        if has_bug_g and has_fb_g:
+            budget = {"base": 0.65, "bug": 0.22, "fb": 0.13}
+        elif has_bug_g:
+            budget = {"base": 0.72, "bug": 0.28, "fb": 0.0}
+        elif has_fb_g:
+            budget = {"base": 0.80, "bug": 0.0, "fb": 0.20}
+
+        group_sums = {"base": 0.0, "bug": 0.0, "fb": 0.0}
+        for g, w in zip(groups, raw_weights):
+            group_sums[g] += w
+
+        self.sample_weights: list[float] = []
+        for g, w in zip(groups, raw_weights):
+            denom = group_sums[g]
+            self.sample_weights.append((budget[g] * (w / denom)) if denom > 0.0 else 0.0)
 
     def __len__(self) -> int:
         return len(self.starts)
@@ -242,8 +269,9 @@ class Midtown8CamSeqDataset(Dataset):
             if bool(r.get("_has_real_wps", True)):
                 seq_wpm.append([1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0])
             else:
-                # Legacy feedback frame missing raw waypoints: supervise near-field Pure Pursuit arc only
-                seq_wpm.append([0.55, 0.70, 0.70, 0.35, 0.0, 0.0, 0.0, 0.0])
+                # Legacy feedback frame missing raw waypoints: DO NOT distort the Pure Pursuit
+                # waypoint head with synthetic constant-curvature arcs; train hazard/speed/aux_steer only!
+                seq_wpm.append([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
             seq_spd.append([float(r["target_speed_mps"])])
             seq_haz.append(1.0 if r.get("hazard", False) else 0.0)
             seq_ped.append(1.0 if r.get("pedestrian_ahead", False) else 0.0)
@@ -252,9 +280,10 @@ class Midtown8CamSeqDataset(Dataset):
             seq_ctrl.append([cln_st, float(r["clean_throttle"]), float(r["clean_brake"])])
             seq_scls.append(STEER_CLS_TO_IDX[discretize_steering(cln_st)])
 
-            # Penalty weight from live mistake scorer (1.0 normal, up to 6.0x for ped/car/curb mistakes!)
-            pw = float(r.get("penalty_weight", 1.0)) if bool(r.get("is_bug_report", False)) else 1.0
-            seq_pen_w.append(max(1.0, min(6.5, pw)))
+            # Soft-capped penalty weight from live mistake scorer (1.0 normal -> max 2.2x)
+            raw_pw = float(r.get("penalty_weight", 1.0)) if bool(r.get("is_bug_report", False)) else 1.0
+            pw = 1.0 + 0.24 * max(0.0, raw_pw - 1.0)
+            seq_pen_w.append(max(1.0, min(2.2, pw)))
             fp = r.get("fsd_pred")
             if isinstance(fp, dict) and bool(fp.get("active", False)) and bool(r.get("is_bug_report", False)):
                 seq_has_bad.append(1.0)
@@ -328,7 +357,11 @@ def midtown_sequence_loss(
 
         diff_wps = F.smooth_l1_loss(pred_wps, gt_wps[:, t].contiguous(), reduction="none")
         per_b_wp = 2.8 * (diff_wps[:, :, 0:1] * eff_wp_w).mean(dim=(1, 2)) + 0.6 * (diff_wps[:, :, 1:2] * eff_wp_w).mean(dim=(1, 2))
-        l_wp = (per_b_wp * turn_w).mean()
+        wp_valid = (wpm[:, 0, 0] > 0.5).float()
+        if bool((wp_valid > 0.5).any()):
+            l_wp = (per_b_wp * turn_w * wp_valid).sum() / wp_valid.sum().clamp_min(1.0)
+        else:
+            l_wp = torch.tensor(0.0, device=device)
 
         per_b_spd = F.smooth_l1_loss(pred_spd, gt_spd[:, t].contiguous(), reduction="none").squeeze(-1)
         l_spd = (per_b_spd * pen_w).mean()
@@ -365,7 +398,7 @@ def midtown_sequence_loss(
             h_bad_mask = has_bad * ((bad_h - gt_h).abs() >= 0.35).float()
             h_repel = F.relu((pred_h - gt_h).abs() - (pred_h - bad_h).abs() + 0.25)
             l_h_repel = (h_repel * h_bad_mask * pen_w).mean()
-            l_repel = 1.2 * l_st_repel + 1.5 * l_h_repel
+            l_repel = 0.35 * l_st_repel + 0.60 * l_h_repel
 
         total_loss = total_loss + (l_wp + 0.5 * l_spd + 0.85 * l_haz + 1.7 * l_ctrl + l_scls + l_repel)
 
@@ -472,8 +505,9 @@ def eval_mistake_audit(
             st_err = abs(float(pred_st_cpu[bi]) - gt_st)
             haz_err = abs(float(pred_haz_cpu[bi]) - gt_haz)
             spd_err = abs(float(pred_spd_cpu[bi]) - gt_spd)
-            lat_err = float(np.abs(pred_wps_cpu[bi] - gt_lat4).mean())
-            frame_cost = 2.0 * st_err + 1.5 * haz_err + 0.25 * lat_err + 0.15 * spd_err
+            has_real = bool(r.get("_has_real_wps", True))
+            lat_err = float(np.abs(pred_wps_cpu[bi] - gt_lat4).mean()) if has_real else 0.0
+            frame_cost = 2.0 * st_err + 1.5 * haz_err + (0.25 * lat_err if has_real else 0.0) + 0.15 * spd_err
 
             st = by_type.setdefault(mtype, {"n": 0.0, "st_err": 0.0, "haz_err": 0.0, "lat_err": 0.0, "cost": 0.0})
             st["n"] += 1.0
@@ -535,7 +569,9 @@ def synthesize_ackermann_waypoints(clean_steer: float) -> list[list[float]]:
 def load_midtown_manifests(paths: list[Path]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     fixed_nav = 0
-    synthesized_wp = 0
+    legacy_no_wp = 0
+    filtered_off_route = 0
+    filtered_rev_flip = 0
     for src_idx, p in enumerate(paths):
         if not p.exists():
             print(f"[warn] Missing sim manifest: {p}")
@@ -547,14 +583,32 @@ def load_midtown_manifests(paths: list[Path]) -> list[dict[str, Any]]:
                 if not line:
                     continue
                 r = json.loads(line)
+                is_fb_or_bug = bool(r.get("is_bug_report", False)) or bool(r.get("is_live_feedback", False))
                 wps = r.get("waypoints", [])
                 has_real_wps = isinstance(wps, list) and len(wps) == 8 and all(
                     isinstance(pt, list) and len(pt) == 2 for pt in wps
                 )
+                # Strict feedback hygiene filter:
+                # 1. Reject off-route (>2.2m) feedback frames where old A* polyline points through buildings (±1.0 lock)
+                # 2. Reject reverse-gear sign-flipped steering frames
+                # 3. Reject extreme full-lock legacy feedback frames that lack real 8-point waypoints
+                if is_fb_or_bug:
+                    lane_err = abs(float(r.get("lane_error_m", 0.0)))
+                    cln_st = float(r.get("clean_steer", 0.0))
+                    nav_c = int(r.get("nav_cmd", 0))
+                    if lane_err > 2.2:
+                        filtered_off_route += 1
+                        continue
+                    if nav_c != 0 and (nav_c * cln_st) < -0.25:
+                        filtered_rev_flip += 1
+                        continue
+                    if (not has_real_wps) and abs(cln_st) >= 0.70:
+                        filtered_off_route += 1
+                        continue
                 if not has_real_wps:
-                    r["waypoints"] = synthesize_ackermann_waypoints(float(r.get("clean_steer", 0.0)))
+                    r["waypoints"] = [[0.0, 2.5], [0.0, 5.0], [0.0, 8.0], [0.0, 11.5], [0.0, 15.5], [0.0, 20.0], [0.0, 25.0], [0.0, 30.0]]
                     r["_has_real_wps"] = False
-                    synthesized_wp += 1
+                    legacy_no_wp += 1
                 else:
                     r["_has_real_wps"] = True
                 if all(c in r.get("cameras", {}) and (PROJECT_ROOT / r["cameras"][c]).exists() for c in FSD_8_CAMERAS):
@@ -572,8 +626,13 @@ def load_midtown_manifests(paths: list[Path]) -> list[dict[str, Any]]:
                     rows.append(r)
                     cnt += 1
         print(f"Loaded {cnt} 8-cam Midtown frames from {p}")
-    if synthesized_wp > 0:
-        print(f"Recovered {synthesized_wp} legacy feedback frames via near-field Ackermann arc synthesis (wp_mask=near-only)")
+    if filtered_off_route > 0 or filtered_rev_flip > 0:
+        print(
+            f"Feedback hygiene filter removed {filtered_off_route} off-route/extreme (>2.2m) & "
+            f"{filtered_rev_flip} reverse-sign-flip frames"
+        )
+    if legacy_no_wp > 0:
+        print(f"Kept {legacy_no_wp} clean legacy feedback frames with wp_mask=0 (hazard/speed/steer-only, zero waypoint distortion)")
     if fixed_nav > 0:
         print(f"Reconciled {fixed_nav} sharp-turn frames with missing nav_cmd from route geometry")
     return rows
@@ -687,10 +746,10 @@ def main() -> None:
     if not args.no_bug_reports:
         if args.bug_reports.exists() and args.bug_reports not in manifests_to_load:
             manifests_to_load.append(args.bug_reports)
-            print(f"Auto-including FSD bug reports & Teacher rescues at 8.0x priority: {args.bug_reports}")
+            print(f"Auto-including sanitized FSD bug reports (22% epoch budget, max 2.2x penalty): {args.bug_reports}")
         if args.live_feedback.exists() and args.live_feedback not in manifests_to_load:
             manifests_to_load.append(args.live_feedback)
-            print(f"Auto-including continuous live feedback data at 3.2x priority: {args.live_feedback}")
+            print(f"Auto-including sanitized live feedback data (13% epoch budget): {args.live_feedback}")
     sim_rows = load_midtown_manifests(manifests_to_load)
     assert len(sim_rows) >= 200, f"Need >=200 Midtown frames, got {len(sim_rows)}"
     nav_dist = Counter(int(r.get("nav_cmd", 0)) for r in sim_rows)

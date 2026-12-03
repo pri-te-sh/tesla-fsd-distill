@@ -1912,6 +1912,20 @@ func _step_closed_loop_eval(delta: float) -> void:
 func _capture_bug_frame_sample() -> Dictionary:
 	if _last_expert_info.is_empty():
 		return {}
+	# NEVER record reverse-gear frames (inverted steering sign!) or far off-route frames
+	# where the old A* polyline points through buildings with full-lock ±1.0 steering.
+	if gear_state == "R" or speed_kmh < -0.3 or bool(_last_expert_info.get("is_reversing", false)):
+		return {}
+	var lane_err_cur: float = absf(float(_last_expert_info.get("lane_error_m", 0.0)))
+	if lane_err_cur > 2.2:
+		return {}
+	var wps_arr: Array = []
+	var wps_src: Variant = _last_expert_info.get("waypoints_ego", _last_expert_info.get("waypoints", []))
+	for wp in wps_src:
+		wps_arr.append([snappedf(wp.x, 0.01), snappedf(wp.y, 0.01)])
+	if wps_arr.size() != 8:
+		return {}
+
 	var cam_imgs: Dictionary = {}
 	for cname in FSD_CAMERAS:
 		var vp: SubViewport = cam_viewports[cname]
@@ -1919,11 +1933,6 @@ func _capture_bug_frame_sample() -> Dictionary:
 		if img == null or img.is_empty():
 			return {}
 		cam_imgs[cname] = img.duplicate()
-
-	var wps_arr: Array = []
-	var wps_src: Variant = _last_expert_info.get("waypoints_ego", _last_expert_info.get("waypoints", []))
-	for wp in wps_src:
-		wps_arr.append([snappedf(wp.x, 0.01), snappedf(wp.y, 0.01)])
 
 	return {
 		"cam_imgs": cam_imgs,
@@ -2363,6 +2372,11 @@ func _step_live_feedback_collector(delta: float) -> void:
 	var lane_err: float = float(_last_expert_info.get("lane_error_m", 0.0))
 	var exp_st: float = float(_last_expert_info.get("clean_steer", 0.0))
 	var exp_haz: float = 1.0 if bool(_last_expert_info.get("hazard", false)) else 0.0
+
+	# Skip off-route (>2.2m) or reversing frames so live feedback never poisons forward lane-keeping
+	if absf(lane_err) > 2.2 or gear_state == "R" or speed_kmh < -0.3 or bool(_last_expert_info.get("is_reversing", false)):
+		_live_fb_gap = true
+		return
 
 	var tag: String = ""
 	if nav_c != 0:
