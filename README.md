@@ -21,21 +21,21 @@
 
 ---
 
-<h2 align="center">Live Closed-Loop FSD v2 Demo (4.07 MB CPU ONNX in Godot 4.7 NYC)</h2>
+<h2 align="center">Live Closed-Loop FSD v3.0 Pure End-to-End Neural Demo (6.95 MB · 168 FPS Rust CPU in Godot 4.7 NYC)</h2>
 
 <p align="center">
-  <img src="docs/assets/fsd_v2_autopilot_demo.gif" alt="Live closed-loop Tesla FSD v2 driving Model Y Juniper in Godot 4.7 NYC Manhattan with glowing 3D trajectory ribbon, 9-camera HW4 wall, and 6-DOF IMU HUD" width="100%" />
+  <img src="docs/assets/fsd_v3_autopilot_demo.gif" alt="Live closed-loop Tesla FSD v3.0 Pure End-to-End Neural driving Model Y Juniper in Godot 4.7 NYC Midtown Manhattan with zero rule-based overrides, 9-camera HW4 wall, 6-DOF IMU HUD, Grab3D pedestrians, and vision-only red-light stop" width="100%" />
 </p>
 <p align="center">
-  <em>Closed-loop <strong>FSD v2</strong> running <code>tesla_fsd_v2_fp16.onnx</code> (<strong>3.53 ms</strong> pure CPU inference / <strong>~7.5 ms</strong> end-to-end HTTP bridge) inside our infinite-streaming Godot 4.7 NYC Manhattan world—showing the live 3D predicted trajectory ribbon (cyan while cruising, amber when yielding), synchronized 9-camera HW4 vision wall, 6-DOF IMU dynamics HUD, smooth red-light crosswalk stops, and a dual-model local Ollama AI City Director.</em>
+  <em>Closed-loop <strong>FSD v3.0 Pure End-to-End Neural</strong> running <code>tesla_fsd_v3_8cam_fp16.onnx</code> via our zero-copy in-process <strong>Rust GDExtension</strong> (<strong>5.83 ms</strong> / <strong>171 FPS</strong> CPU, <strong>100% autonomy, 0.22 m mean lane error, 0 collisions, ZERO rule-based overrides or oracle signal flags</strong>) inside our real NYC Open Data Midtown Manhattan GIS world (2,832 buildings, 2,195 Grab3D props, 24 rigged pedestrians): cruising at 40 km/h, yielding smoothly as an MTA NYC bus &amp; pedestrians cross 6th Ave &amp; W 49th St, and braking cleanly to a stop at the crosswalk solely from camera-detected <code>TL:RED 82–87%</code>.</em>
 </p>
 
 <p align="center">
-  <img src="docs/assets/sim_fsd_v2_ribbon.jpg" alt="FSD v2 cruising at 45 km/h dead-center in Midtown Manhattan with glowing blue 3D trajectory ribbon" width="49%" />
-  <img src="docs/assets/sim_fsd_v2_redlight.jpg" alt="FSD v2 stopped smoothly at Midtown crosswalk with amber curving ribbon and Haz 96% as an MTA bus crosses" width="49%" />
+  <img src="docs/assets/sim_fsd_v3_cruise.jpg" alt="FSD v3.0 cruising dead-center at 40 km/h in Midtown Manhattan with 0.20 m lane error, TL:GRN 87%, and 5.2 ms Rust CPU inference" width="49%" />
+  <img src="docs/assets/sim_fsd_v3_redlight.jpg" alt="FSD v3.0 stopped smoothly at Midtown crosswalk on solid red with camera-only TL:RED 82%, Brake 62%, and Jerk 0.5 m/s³ SMOOTH" width="49%" />
 </p>
 <p align="center">
-  <em>Left: Dead-center Midtown cruise at <code>45 km/h</code> (<code>5.8 ms</code>, <code>Haz 1%</code>, <code>0.04 m</code> lane error) with the predicted 8-waypoint blue path ribbon. Right: Smooth crosswalk stop (<code>Jerk 1.6 m/s³ — SMOOTH</code>, <code>Haz 96%</code>, <code>Brake 60%</code>) as an MTA NYC bus and cross-traffic pass—note the ribbon shifting amber and curving right for the commanded turn.</em>
+  <em>Left: Dead-center Midtown cruise on W 49th St near Rockefeller Center at <code>40 km/h</code> (<code>5.2 ms</code>, <code>Lane 0.20 m</code>, <code>TL:GRN 87%</code>, <code>Haz 0%</code>, <code>Jerk 0.4 m/s³ — SMOOTH</code>). Right: Pure camera-vision red-light crosswalk stop at 6th Ave &amp; W 49th St as Grab3D pedestrians cross (<code>6.0 ms</code>, <code>Lane 0.30 m</code>, <code>TL:RED 82%</code>, <code>Brake 62%</code>, <code>Jerk 0.5 m/s³ — SMOOTH</code>, zero simulator red-light oracle).</em>
 </p>
 
 ---
