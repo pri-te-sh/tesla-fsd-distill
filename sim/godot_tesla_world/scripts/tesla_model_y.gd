@@ -301,6 +301,7 @@ var odo_last_trained_reports: int = 0
 var odo_last_trained_fb_frames: int = 0
 var _odo_prev_pos: Vector3 = Vector3.ZERO
 var _odo_save_timer: float = 0.0
+var _retrain_launching: bool = false
 
 
 func _ready() -> void:
@@ -898,6 +899,8 @@ func _input(event: InputEvent) -> void:
 			report_fsd_issue("")
 		elif k.keycode == KEY_G:
 			toggle_live_feedback_loop()
+		elif k.keycode == KEY_T:
+			launch_one_click_retrain()
 		elif k.keycode == KEY_BRACKETLEFT:
 			turn_signal_manual = 0 if turn_signal_manual == -1 else -1
 		elif k.keycode == KEY_BRACKETRIGHT:
@@ -2688,3 +2691,31 @@ func _step_odometer(delta: float) -> void:
 
 func _exit_tree() -> void:
 	_save_odometer()
+
+
+func launch_one_click_retrain() -> void:
+	## One-Click Self-Contained Retrain & Auto-Relaunch Simulator ([T] key or HUD button):
+	## Saves odometer, launches scripts/train_and_relaunch_sim.sh in a live macOS Terminal window,
+	## and closes Godot so MPS gets full GPU/RAM—then Terminal automatically reopens the simulator
+	## with the newly trained ONNX weights & verified Mistake Improvement Score!
+	if _retrain_launching:
+		return
+	_retrain_launching = true
+	_save_odometer()
+	var proj_dir: String = ProjectSettings.globalize_path("res://")
+	var script_path: String = proj_dir.path_join("../../scripts/train_and_relaunch_sim.sh").simplify_path()
+	if not FileAccess.file_exists(script_path):
+		_retrain_launching = false
+		bug_report_toast_text = "Retrain script missing: %s" % script_path
+		bug_report_toast_timer = 4.0
+		return
+	bug_report_toast_text = "⚡ Starting FSD Retrain in Terminal... Sim will auto-reopen when trained!"
+	bug_report_toast_timer = 5.0
+	print("[FSD-RETRAIN] Launching %s and closing sim to free Apple MPS GPU..." % script_path)
+	var pid: int = OS.create_process("/usr/bin/open", PackedStringArray(["-a", "Terminal", script_path]))
+	if pid < 0:
+		_retrain_launching = false
+		bug_report_toast_text = "Failed to open Terminal for retrain!"
+		bug_report_toast_timer = 4.0
+		return
+	get_tree().create_timer(0.65).timeout.connect(func(): get_tree().quit(0))

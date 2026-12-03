@@ -66,6 +66,9 @@ var _sig_left_lbl: Label
 var _sig_right_lbl: Label
 var _report_btn: Button
 var _loop_btn: Button
+var _retrain_btn: Button
+var _retrain_style_idle: StyleBoxFlat
+var _retrain_style_ready: StyleBoxFlat
 var _report_toast_panel: PanelContainer
 var _report_toast_lbl: Label
 
@@ -144,7 +147,7 @@ func _build_ui() -> void:
 		"W/S or ↑/↓ : Drive / Reverse   |   A/D or ←/→ : Steer   |   Space : Brake\n"
 		+ "M : Manhattan Nav Map   |   C : View   |   V : 9-Cams   |   L : Lighting   |   H : Help\n"
 		+ "P : Neural FSD v2   |   E : Expert Driver   |   1/2/3/0 : Nav (L/S/R/Auto)\n"
-		+ "B : Report FSD   |   G : Live Feedback Loop   |   [ / ] : Blinkers   |   R : Respawn"
+		+ "B : Report   |   G : Feedback Loop   |   T : Retrain & Relaunch   |   [ / ] : Blinkers"
 	)
 	keys_lbl.add_theme_font_size_override("font_size", 11)
 	keys_lbl.add_theme_color_override("font_color", Color(0.72, 0.79, 0.88))
@@ -381,7 +384,33 @@ func _build_ui() -> void:
 	_odo_label.add_theme_color_override("font_color", Color(0.74, 0.86, 0.96))
 	cluster_v.add_child(_odo_label)
 
-	# --- BOTTOM-CENTER: One-Click FSD Issue Snapshot Reporter Button + Toast ---
+	# --- BOTTOM-CENTER: 3-Button FSD Feedback & One-Click Retrain Stack ---
+	_retrain_btn = Button.new()
+	_retrain_btn.text = "⚡ Retrain Model [T]"
+	_retrain_btn.tooltip_text = "One-click retrain on all collected reports & live feedback in Terminal, then auto-relaunch simulator!"
+	_retrain_btn.anchor_left = 0.0
+	_retrain_btn.anchor_right = 0.0
+	_retrain_btn.anchor_top = 1.0
+	_retrain_btn.anchor_bottom = 1.0
+	_retrain_btn.offset_left = 502
+	_retrain_btn.offset_right = 720
+	_retrain_btn.offset_top = -144
+	_retrain_btn.offset_bottom = -106
+	_retrain_btn.add_theme_font_size_override("font_size", 12)
+	_retrain_btn.add_theme_color_override("font_color", Color(1.0, 0.96, 0.86))
+	_retrain_style_idle = _make_card_style(Color(0.10, 0.16, 0.30, 0.92), Color(0.32, 0.56, 0.96, 0.85), 9)
+	_retrain_style_ready = _make_card_style(Color(0.56, 0.34, 0.04, 0.95), Color(1.0, 0.78, 0.24, 1.0), 9)
+	var ret_hov := _make_card_style(Color(0.72, 0.44, 0.06, 0.98), Color(1.0, 0.88, 0.42, 1.0), 9)
+	_retrain_btn.add_theme_stylebox_override("normal", _retrain_style_idle)
+	_retrain_btn.add_theme_stylebox_override("hover", ret_hov)
+	_retrain_btn.add_theme_stylebox_override("pressed", ret_hov)
+	_retrain_btn.focus_mode = Control.FOCUS_NONE
+	_retrain_btn.pressed.connect(func():
+		if car != null:
+			car.launch_one_click_retrain()
+	)
+	root.add_child(_retrain_btn)
+
 	_report_btn = Button.new()
 	_report_btn.text = "⚑ Report FSD [B]"
 	_report_btn.tooltip_text = "Snapshot 20 frames (pre+post) + screenshot labeled with Expert Teacher for next training run!"
@@ -390,14 +419,14 @@ func _build_ui() -> void:
 	_report_btn.anchor_top = 1.0
 	_report_btn.anchor_bottom = 1.0
 	_report_btn.offset_left = 502
-	_report_btn.offset_right = 716
-	_report_btn.offset_top = -114
-	_report_btn.offset_bottom = -72
-	_report_btn.add_theme_font_size_override("font_size", 13)
+	_report_btn.offset_right = 720
+	_report_btn.offset_top = -100
+	_report_btn.offset_bottom = -62
+	_report_btn.add_theme_font_size_override("font_size", 12)
 	_report_btn.add_theme_color_override("font_color", Color(1.0, 0.94, 0.90))
-	var rep_normal := _make_card_style(Color(0.55, 0.14, 0.14, 0.92), Color(1.0, 0.42, 0.32, 0.85), 10)
-	var rep_hover := _make_card_style(Color(0.72, 0.18, 0.18, 0.96), Color(1.0, 0.56, 0.40, 1.0), 10)
-	var rep_press := _make_card_style(Color(0.85, 0.26, 0.16, 1.0), Color(1.0, 0.78, 0.45, 1.0), 10)
+	var rep_normal := _make_card_style(Color(0.55, 0.14, 0.14, 0.92), Color(1.0, 0.42, 0.32, 0.85), 9)
+	var rep_hover := _make_card_style(Color(0.72, 0.18, 0.18, 0.96), Color(1.0, 0.56, 0.40, 1.0), 9)
+	var rep_press := _make_card_style(Color(0.85, 0.26, 0.16, 1.0), Color(1.0, 0.78, 0.45, 1.0), 9)
 	_report_btn.add_theme_stylebox_override("normal", rep_normal)
 	_report_btn.add_theme_stylebox_override("hover", rep_hover)
 	_report_btn.add_theme_stylebox_override("pressed", rep_press)
@@ -416,13 +445,13 @@ func _build_ui() -> void:
 	_loop_btn.anchor_top = 1.0
 	_loop_btn.anchor_bottom = 1.0
 	_loop_btn.offset_left = 502
-	_loop_btn.offset_right = 716
-	_loop_btn.offset_top = -64
-	_loop_btn.offset_bottom = -22
+	_loop_btn.offset_right = 720
+	_loop_btn.offset_top = -56
+	_loop_btn.offset_bottom = -18
 	_loop_btn.add_theme_font_size_override("font_size", 12)
 	_loop_btn.add_theme_color_override("font_color", Color(0.84, 1.0, 0.92))
-	var lp_on := _make_card_style(Color(0.06, 0.24, 0.16, 0.92), Color(0.22, 0.86, 0.54, 0.85), 10)
-	var lp_hov := _make_card_style(Color(0.10, 0.34, 0.22, 0.96), Color(0.32, 0.96, 0.64, 1.0), 10)
+	var lp_on := _make_card_style(Color(0.06, 0.24, 0.16, 0.92), Color(0.22, 0.86, 0.54, 0.85), 9)
+	var lp_hov := _make_card_style(Color(0.10, 0.34, 0.22, 0.96), Color(0.32, 0.96, 0.64, 1.0), 9)
 	_loop_btn.add_theme_stylebox_override("normal", lp_on)
 	_loop_btn.add_theme_stylebox_override("hover", lp_hov)
 	_loop_btn.add_theme_stylebox_override("pressed", lp_hov)
@@ -440,9 +469,9 @@ func _build_ui() -> void:
 	_report_toast_panel.anchor_top = 1.0
 	_report_toast_panel.anchor_bottom = 1.0
 	_report_toast_panel.offset_left = 18
-	_report_toast_panel.offset_right = 716
-	_report_toast_panel.offset_top = -164
-	_report_toast_panel.offset_bottom = -126
+	_report_toast_panel.offset_right = 720
+	_report_toast_panel.offset_top = -190
+	_report_toast_panel.offset_bottom = -152
 	_report_toast_panel.visible = false
 	_report_toast_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(_report_toast_panel)
@@ -734,7 +763,17 @@ func _process(delta: float) -> void:
 		_sig_left_lbl.add_theme_color_override("font_color", Color(0.16, 0.96, 0.44, 1.0) if l_on else Color(0.20, 0.25, 0.30, 0.45))
 		_sig_right_lbl.add_theme_color_override("font_color", Color(0.16, 0.96, 0.44, 1.0) if r_on else Color(0.20, 0.25, 0.30, 0.45))
 
-	# One-click FSD Issue Reporter button badge & toast banner
+	# One-click Retrain, Issue Reporter, & Feedback Loop button states
+	if _retrain_btn != null:
+		var new_reps_r: int = maxi(0, car.bug_report_count - car.odo_last_trained_reports)
+		var ready_r: bool = (car.odo_pending_feedback_miles >= 1.5) or (new_reps_r >= 15)
+		_retrain_btn.add_theme_stylebox_override("normal", _retrain_style_ready if ready_r else _retrain_style_idle)
+		if car._retrain_launching:
+			_retrain_btn.text = "⚡ Launching Retrain..."
+		elif ready_r:
+			_retrain_btn.text = "⚡ Retrain NOW [T] (+%.1fmi)" % car.odo_pending_feedback_miles
+		else:
+			_retrain_btn.text = "⚡ Retrain Model [T]"
 	if _report_btn != null:
 		if car.bug_report_count > 0:
 			_report_btn.text = "⚑ Report FSD [B] (%d)" % car.bug_report_count

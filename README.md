@@ -393,7 +393,7 @@ To move beyond synthetic grids and close the live test-to-retrain loop, Phase 4.
 - **Self-Healing Feedback Loop, Mistake Penalties & Dual Odometer** ([retrain_from_feedback.sh](scripts/retrain_from_feedback.sh)):
   - Live **Auto-Stuck / Failure Watchdog** automatically reports stalls/off-route events, hands driving to the **Expert Teacher** to rescue the car while recording every 5 Hz recovery frame, and resumes Neural FSD with a fresh GRU state.
   - Real-time **AI Mistake Penalty & Improvement Scoreboard** penalizes pedestrian hits (`-100`, `6.0×` training loss), car collisions (`-75`, `5.0×`), red-light runs (`-40`, `4.0×`), curb mounts (`-35`, `3.8×`), and stalls (`-25`, `3.2×`) using per-frame penalty weights + **contrastive mistake-repulsion loss**, and audits every retrain with a verified **Before → After Mistake Improvement Score (`0–100%`)**.
-  - Persistent **Dual Odometer** (`TRAIN` vs. `TEST` vs. `NEW` feedback miles + `⚡RETRAIN READY` indicator) plus one-click **`[B]` Report FSD** snapshots and **`[G]` Continuous Live Feedback** collection.
+  - Persistent **Dual Odometer** (`TRAIN` vs. `TEST` vs. `NEW` feedback miles + `⚡RETRAIN READY` indicator), one-click **`[B]` Report FSD** snapshots, **`[G]` Continuous Live Feedback**, and a **One-Click `⚡ Retrain NOW [T]`** button ([train_and_relaunch_sim.sh](scripts/train_and_relaunch_sim.sh)) that saves the odometer, closes the simulator to free Apple Silicon MPS memory, runs the penalized feedback retrain in a live Terminal window, plays a completion chime, and **automatically reopens the simulator** with the newly trained ONNX model & verified Improvement Score.
 
 ---
 
