@@ -336,6 +336,24 @@ def export_fsd_v3_onnx(
     om.graph.initializer.extend(new_inits)
     for idx, node in enumerate(cast_nodes):
         om.graph.node.insert(idx, node)
+    om.producer_name = "tesla-fsd-distill (Pritesh Bhavsar / pri-te-sh)"
+    om.producer_version = "3.0.0"
+    om.domain = "com.priteshbhavsar.tesla_fsd_distill"
+    om.doc_string = (
+        "Tesla FSD v3.0 Pure End-to-End 8-Camera Spatial-Attention Neural Driving Model "
+        "(zero rule-based overrides or oracle signal flags). Research use only."
+    )
+    for k, v in (
+        ("author", "Pritesh Bhavsar (@pri-te-sh)"),
+        ("repository", "https://github.com/pri-te-sh/tesla-fsd-distill"),
+        ("homepage", "https://pri-te-sh.github.io/tesla-fsd-distill/"),
+        ("model_version", "FSD v3.0 Pure End-to-End Neural"),
+        ("cameras", ",".join(FSD_V3_CAMERAS)),
+        ("license", "CC-BY-NC-SA-4.0 (weights) / MIT (code)"),
+    ):
+        entry = om.metadata_props.add()
+        entry.key = k
+        entry.value = v
     onnx.save(om, str(fp16_path))
 
     # Numerical check on FP32 + CPU benchmark on FP16

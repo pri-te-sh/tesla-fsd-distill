@@ -7,8 +7,9 @@
 </h3>
 
 <p align="center">
+  <a href="https://pri-te-sh.github.io/tesla-fsd-distill/"><img src="https://img.shields.io/badge/Project_Page-Live_Team_Blue_Showcase-22B8F5?logo=githubpages&logoColor=white" alt="Live Project Page" /></a>
+  <a href="MODEL_CARD.md"><img src="https://img.shields.io/badge/Model_Card-FSD_v3.0_Download-0EA5E9" alt="FSD v3.0 Model Card & Download" /></a>
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-GDExtension_(5.95ms_Zero--Copy)-DE3F24?logo=rust&logoColor=white" alt="Rust GDExtension 5.95ms Zero-Copy" /></a>
-  <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white" alt="Python 3.12" /></a>
   <a href="https://pytorch.org/"><img src="https://img.shields.io/badge/PyTorch-2.5+-EE4C2C?logo=pytorch&logoColor=white" alt="PyTorch" /></a>
   <a href="https://onnxruntime.ai/"><img src="https://img.shields.io/badge/ONNX_Runtime-CPU_168--283_FPS-005CED?logo=onnx&logoColor=white" alt="ONNX Runtime CPU" /></a>
   <a href="https://godotengine.org/"><img src="https://img.shields.io/badge/Godot-4.7_Simulator-478CBF?logo=godotengine&logoColor=white" alt="Godot 4.7" /></a>
@@ -425,9 +426,9 @@ To move beyond synthetic grids and close the live test-to-retrain loop, Phase 4.
 
 ---
 
-## Quick Start
+## Quick Start & Direct Model Downloads
 
-All three pre-trained FP16 ONNX models—**FSD v2** (`artifacts/fsd_v2/tesla_fsd_v2_fp16.onnx`, `4.07 MB`) and **Phase 1 8-Cam** (`artifacts/tesla8/tesla8_{distill,hybrid}_fp16.onnx`, `4.26 MB`)—are included in the repository so you can run the closed-loop Godot simulator immediately without downloading datasets or retraining.
+All pre-trained FP16-weight ONNX releases—led by **FSD v3.0 Pure End-to-End Neural** ([`tesla_fsd_v3_8cam_fp16.onnx`](https://github.com/pri-te-sh/tesla-fsd-distill/raw/main/artifacts/fsd_v3/tesla_fsd_v3_8cam_fp16.onnx), `6.95 MB`, `168 FPS` CPU) alongside FSD v2.0–v2.3 and Phase 1 `tesla8`—are included in the repository and available for direct download below (see [MODEL_CARD.md](MODEL_CARD.md) or the [Live Project Page](https://pri-te-sh.github.io/tesla-fsd-distill/#models)).
 
 ### 1. Install Dependencies (Mac / Windows / Linux)
 
@@ -439,10 +440,26 @@ uv sync --python 3.12
 ./rust/build_godot_ext.sh
 ```
 
-### 2. Run the Closed-Loop Godot 4.7 NYC Simulator
+### 2. Run FSD v3.0 Live in the Closed-Loop Godot 4.7 NYC Simulator
 
-**Fastest Path (Native Rust — Zero Server Needed!):**
-Open [sim/godot_tesla_world/project.godot](sim/godot_tesla_world/project.godot) in **Godot 4.7**, hit **Play**, and press **`P`**! `RustFsdEngine` automatically loads `tesla_fsd_v2_3_8cam_fp16.onnx` natively in-process at **`~5–6 ms`** with the live 3D trajectory ribbon, interactive **`[M]` Midtown Manhattan map**, **`[B]` FSD issue reporter**, **`[G]` live feedback loop**, **`[ / ]` blinkers**, **`[E]` Expert Teacher**, and **`1 / 2 / 3 / 0`** nav overrides. To fine-tune on all collected bug reports, Teacher rescues, and live feedback frames, run `./scripts/retrain_from_feedback.sh`.
+**Fastest Path (Native Zero-Copy Rust — Zero Server Needed!):**
+Open [sim/godot_tesla_world/project.godot](sim/godot_tesla_world/project.godot) in **Godot 4.7**, hit **Play**, and press **`P`**! `RustFsdEngine` automatically loads `artifacts/fsd_v3/tesla_fsd_v3_8cam_fp16.onnx` natively in-process at **`~5.95 ms` (`168 FPS`)** with **zero rule-based overrides or oracle signal flags**, live camera-only `TL:GRN / YEL / RED` telemetry, glowing 3D trajectory ribbon, interactive **`[M]` Midtown Manhattan map**, **`[B]` FSD issue reporter**, **`[G]` live feedback loop**, **`[T]` one-click retrain**, and **`[E]` Expert Teacher**.
+
+### 3. Or Download Just the `.onnx` Model & Run Standalone Python CPU Inference
+
+```bash
+curl -LO https://github.com/pri-te-sh/tesla-fsd-distill/raw/main/artifacts/fsd_v3/tesla_fsd_v3_8cam_fp16.onnx
+pip install onnxruntime numpy
+python -c "
+import numpy as np, onnxruntime as ort
+sess = ort.InferenceSession('tesla_fsd_v3_8cam_fp16.onnx', providers=['CPUExecutionProvider'])
+imgs = np.zeros((1, 8, 3, 168, 224), dtype=np.float32)
+ego  = np.array([[0.5, 0, 0, 0,1,0, 1.0, 0,0, 0, 0,0.67, 0,0.83]], dtype=np.float32)
+h    = np.zeros((1, 384), dtype=np.float32)
+wps, spd, haz, tl, ctrl, h_out = sess.run(None, {'images': imgs, 'ego_state': ego, 'hidden_in': h})
+print('Direct Controls [steer, thr, brk]:', np.round(ctrl[0], 3), '| Vision TL [G,Y,R]:', np.round(tl[0], 3))
+"
+```
 
 **Optional — Python HTTP Bridge & Local Ollama AI City Director:**
 ```bash
@@ -451,9 +468,10 @@ Open [sim/godot_tesla_world/project.godot](sim/godot_tesla_world/project.godot) 
 uv run python -m autopilot.sim_server
 ```
 
-### 3. Explore the Neural Layer Visualizer & Streamlit Inspector
+### 4. Explore the Interactive Neural Visualizer & Live Project Page
 
-- **Interactive Neural Layer Flow (zero-dependency):** Open [docs/neural_visualizer.html](docs/neural_visualizer.html) in any web browser to step through real MobileNetV3-Small CNN feature maps, the 256-dim GRU hidden grid, and BEV 8-waypoint Pure Pursuit outputs frame by frame.
+- **Live Project Showcase (GitHub Pages):** Visit **[pri-te-sh.github.io/tesla-fsd-distill](https://pri-te-sh.github.io/tesla-fsd-distill/)** or open [docs/index.html](docs/index.html) locally.
+- **Interactive FSD v3.0 Layer Flow (zero-dependency):** Open [docs/neural_visualizer.html](docs/neural_visualizer.html) (or [live online](https://pri-te-sh.github.io/tesla-fsd-distill/neural_visualizer.html)) to scrub 48 real Midtown frames and inspect Stage 0, Stride-8 Front Skip, `2×4` CoordConv strips, live `8×8` Cross-Camera Attention, and the 384-dim GRU grid.
 - **Interactive Streamlit 8-Camera Inspector:** Inspect individual frames across all 4 unified real/sim domains, compare the pure-distilled vs. hybrid ONNX students side-by-side against ground-truth telemetry, or query the live cloud teacher:
 
 ```bash
@@ -492,7 +510,12 @@ uv run python -m autopilot.step4_export_8cam --checkpoint artifacts/tesla8/tesla
 
 ```text
 tesla-fsd-distill/
+├── MODEL_CARD.md                      # Complete FSD v3.0 Model Card, ONNX I/O spec & Model Zoo downloads
 ├── artifacts/
+│   ├── fsd_v3/                        # Phase 5 FSD v3.0 Pure End-to-End Neural ONNX & benchmarks (Latest!)
+│   │   ├── tesla_fsd_v3_8cam_fp16.onnx       # FSD v3.0 Pure E2E 8-Cam Spatial-Attention (6.95 MB, 168 FPS CPU)
+│   │   ├── tesla_fsd_v3_8cam_report.json     # Training val + untouched 200-frame real test (47.5% / 78.0% W1)
+│   │   └── eval_2mile_report.json            # Verified 2.16-mile Midtown pure E2E benchmark (0.88 m lane err)
 │   ├── fsd_v2/                        # Phase 3/4 FSD v2.0–v2.3 ONNX students & benchmarks
 │   │   ├── tesla_fsd_v2_3_8cam_fp16.onnx     # Phase 4.3 Midtown Turn-Mastery 8-Cam FSD v2.3 (5.26 MB, ~6 ms Rust)
 │   │   ├── tesla_fsd_v2_3_8cam_report.json   # Phase 4.3 Midtown val, 200-frame real test & mistake audit report
@@ -559,25 +582,38 @@ tesla-fsd-distill/
 
 ---
 
-## Model Card, Author & Citation
+## Model Card, Downloads, Author & Citation
 
-### Model Card
+> Full standalone specification & quick-start guide: **[MODEL_CARD.md](MODEL_CARD.md)** · Interactive showcase: **[pri-te-sh.github.io/tesla-fsd-distill](https://pri-te-sh.github.io/tesla-fsd-distill/)**
+
+### Released Model Zoo (Direct `.onnx` Downloads)
+
+| Release | Direct Download | Cameras | Control Paradigm | Params / Size | CPU Latency | Key Verified Result |
+| :--- | :--- | :---: | :--- | :---: | :---: | :--- |
+| **FSD v3.0** *(Latest)* | [**`tesla_fsd_v3_8cam_fp16.onnx`**](https://github.com/pri-te-sh/tesla-fsd-distill/raw/main/artifacts/fsd_v3/tesla_fsd_v3_8cam_fp16.onnx) | **8-Cam** | **100% Pure End-to-End Neural** *(Zero rules / oracles)* | `3.62M` / **`6.95 MB`** | **`5.95 ms`** *(168 FPS)* | **2.16 mi:** `0.88 m` err, `1` curb, `36` vision red stops · **Real 200f:** **`47.5%` / `78.0%` W1** |
+| **FSD v2.3** | [`tesla_fsd_v2_3_8cam_fp16.onnx`](https://github.com/pri-te-sh/tesla-fsd-distill/raw/main/artifacts/fsd_v2/tesla_fsd_v2_3_8cam_fp16.onnx) | 8-Cam | 8-WP + Rust Pure Pursuit + Oracle TL | `2.61M` / `5.26 MB` | `5.62 ms` *(178 FPS)* | 2.16 mi: `3.70 m` err, `96.4%` autonomy, `76.5%` real W1 |
+| **FSD v2.2** | [`tesla_fsd_v2_2_8cam_fp16.onnx`](https://github.com/pri-te-sh/tesla-fsd-distill/raw/main/artifacts/fsd_v2/tesla_fsd_v2_2_8cam_fp16.onnx) | 8-Cam | 8-WP + Rust Pure Pursuit | `2.61M` / `5.26 MB` | `5.45 ms` *(183 FPS)* | `0.1351` real Steer MAE, `82.0%` real W1 |
+| **FSD v2.1** | [`tesla_fsd_v2_1_cotrain_fp16.onnx`](https://github.com/pri-te-sh/tesla-fsd-distill/raw/main/artifacts/fsd_v2/tesla_fsd_v2_1_cotrain_fp16.onnx) | 4-Cam | 8-WP + Rust Pure Pursuit | `2.02M` / `4.07 MB` | `3.95 ms` *(253 FPS)* | `0.1622` real Steer MAE, 90° turn (`314.8 m`) |
+| **FSD v2.0** | [`tesla_fsd_v2_fp16.onnx`](https://github.com/pri-te-sh/tesla-fsd-distill/raw/main/artifacts/fsd_v2/tesla_fsd_v2_fp16.onnx) | 4-Cam | 8-WP + Pure Pursuit | `2.02M` / `4.07 MB` | **`3.53 ms`** *(283 FPS)* | `0.29 m` 60s sim err, `0` collisions |
+| **Phase 1 Hybrid** | [`tesla8_hybrid_fp16.onnx`](https://github.com/pri-te-sh/tesla-fsd-distill/raw/main/artifacts/tesla8/tesla8_hybrid_fp16.onnx) | 8-Cam | Stateless VLM KD ($\alpha=0.85$) | `2.11M` / `4.26 MB` | `8.67 ms` *(115 FPS)* | `38.0%` GT steer (`50%` EV CAN), `58.5%` pedal |
+| **Phase 1 Distill** | [`tesla8_distill_fp16.onnx`](https://github.com/pri-te-sh/tesla-fsd-distill/raw/main/artifacts/tesla8/tesla8_distill_fp16.onnx) | 8-Cam | Stateless Pure VLM KD ($\alpha=0.0$) | `2.11M` / `4.26 MB` | `8.13 ms` *(123 FPS)* | `80.5%` teacher hazard agree |
+
+### FSD v3.0 Model Card Summary
 
 | Field | Details |
 | :--- | :--- |
 | **Author** | **Pritesh Bhavsar** ([@pri-te-sh](https://github.com/pri-te-sh)) |
-| **Released Models** | [`tesla_fsd_v2_fp16.onnx`](artifacts/fsd_v2/tesla_fsd_v2_fp16.onnx) (Phase 3 Temporal Waypoint FSD v2, `4.07 MB`, `283 FPS` CPU), [`tesla8_distill_fp16.onnx`](artifacts/tesla8/tesla8_distill_fp16.onnx) ($\alpha = 0.0$, Pure KD), & [`tesla8_hybrid_fp16.onnx`](artifacts/tesla8/tesla8_hybrid_fp16.onnx) ($\alpha = 0.85$, Hybrid KD + Telemetry) |
-| **Architectures** | `TeslaFSDv2Model` (`MobileNetV3-Small` 4-cam + 6-d Ego MLP + 256-d `GRUCell` → 8 waypoints, `2,015,093` params) & `Tesla8CamAutopilotModel` (`MobileNetV3-Small` 8-cam + 5 decision/control heads, `2,111,279` params) |
-| **Embedded ONNX Metadata** | Author, handle (`pri-te-sh`), repository URL, architecture, datasets, and license are stamped directly inside `producer_name`, `domain`, `doc_string`, and `metadata_props` of every `.onnx` artifact |
-| **Teacher Model** | `perplexity/pplx-decider-v1.3:free` via OpenRouter Decisions API (with local Ollama `d1-omni:600m` fallback) |
-| **Training Data** | **Phase 1:** 1,000 unified 8-camera frames across **Argoverse 2** (CC BY-NC-SA 4.0), **OpenScene / nuPlan Mini** (CC BY-NC-SA 4.0), **Yaak L2D**, and **CARLA Autopilot**. **Phase 3:** 2,400 synchronized 4-camera DAgger frames from Godot 4.7 NYC Manhattan across 3 lighting presets. |
-| **Intended Use** | Simulation research, edge-CPU multi-camera vision experiments, and knowledge-distillation benchmarking. **Not intended for real-world vehicle deployment or safety-critical control.** |
+| **Primary Model** | `TeslaFSDv3Model` ([`tesla_fsd_v3_8cam_fp16.onnx`](artifacts/fsd_v3/tesla_fsd_v3_8cam_fp16.onnx), `3,616,765` params, `6.95 MB` FP16-weight ONNX, `5.95 ms` / `168 FPS` Rust CPU) |
+| **Architecture** | 8-Cam `MobileNetV3-Small` + 2D `CoordConv` + learned `2×4` spatial strips + stride-8 (`21×28`) front skip + 4-head 360° Cross-Camera Self-Attention + 14-d coarse map/IMU MLP + 384-d `GRUCell` → Direct Controls `[3]`, Vision Traffic Light `[G/Y/R]`, Physical Hazard `[1]`, Target Speed `[1]`, 8-WP BEV `[8, 2]` |
+| **Embedded ONNX Metadata** | Author, handle (`pri-te-sh`), repository/homepage URLs, version (`3.0.0`), architecture, cameras, datasets, benchmarks, and license are stamped directly inside `producer_name`, `domain`, `doc_string`, and `metadata_props` of every `.onnx` artifact |
+| **Training Data** | `3,600` clean Midtown GIS frames + `2,400` pure neural Student DAgger recovery frames + `1,905` real multi-city frames (**Argoverse 2**, **OpenScene / nuPlan Mini**, **Yaak L2D**, **CARLA Autopilot**); trained with `±1.2–1.8 m` Gaussian GPS noise + `25%` GPS dropout |
+| **Intended Use** | Simulation research, edge-CPU multi-camera vision experiments, and end-to-end autonomy benchmarking. **Not intended for real-world vehicle deployment or safety-critical control.** |
 | **License** | **MIT** for source code and simulator scripts ([LICENSE](LICENSE)); **CC BY-NC-SA 4.0** (non-commercial research) for the pre-trained `.onnx` model weights |
 
-You can inspect the embedded metadata directly from either `.onnx` file:
+Inspect the embedded FSD v3.0 metadata directly from the `.onnx` file:
 
 ```bash
-uv run python -c "import onnx; m = onnx.load('artifacts/tesla8/tesla8_hybrid_fp16.onnx'); print(m.producer_name, '|', {p.key: p.value for p in m.metadata_props})"
+uv run python -c "import onnx; m = onnx.load('artifacts/fsd_v3/tesla_fsd_v3_8cam_fp16.onnx'); print(m.producer_name, 'v' + m.producer_version, '|', {p.key: p.value for p in m.metadata_props})"
 ```
 
 ### Citation
