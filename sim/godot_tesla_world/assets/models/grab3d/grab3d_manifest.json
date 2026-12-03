@@ -1,0 +1,394 @@
+[
+  {
+    "category": "characters",
+    "slug": "business-woman",
+    "path": "sim/godot_tesla_world/assets/models/grab3d/characters/business-woman.glb",
+    "rigged": true,
+    "tris_before": 300080,
+    "tris_after": 11498,
+    "mb_before": 13.34,
+    "mb_after": 0.81,
+    "size_m": [
+      1.34,
+      2.8,
+      1.57
+    ],
+    "animations": [
+      "run",
+      "walk"
+    ]
+  },
+  {
+    "category": "characters",
+    "slug": "female-pilot",
+    "path": "sim/godot_tesla_world/assets/models/grab3d/characters/female-pilot.glb",
+    "rigged": true,
+    "tris_before": 300080,
+    "tris_after": 11498,
+    "mb_before": 13.87,
+    "mb_after": 0.88,
+    "size_m": [
+      1.34,
+      2.82,
+      1.57
+    ],
+    "animations": [
+      "run",
+      "walk"
+    ]
+  },
+  {
+    "category": "characters",
+    "slug": "guitarist",
+    "path": "sim/godot_tesla_world/assets/models/grab3d/characters/guitarist.glb",
+    "rigged": true,
+    "tris_before": 300080,
+    "tris_after": 11498,
+    "mb_before": 13.79,
+    "mb_after": 0.87,
+    "size_m": [
+      1.34,
+      2.9,
+      1.57
+    ],
+    "animations": [
+      "run",
+      "walk"
+    ]
+  },
+  {
+    "category": "characters",
+    "slug": "hiker",
+    "path": "sim/godot_tesla_world/assets/models/grab3d/characters/hiker.glb",
+    "rigged": true,
+    "tris_before": 300080,
+    "tris_after": 11498,
+    "mb_before": 13.84,
+    "mb_after": 0.9,
+    "size_m": [
+      1.34,
+      2.9,
+      1.57
+    ],
+    "animations": [
+      "run",
+      "walk"
+    ]
+  },
+  {
+    "category": "characters",
+    "slug": "judge",
+    "path": "sim/godot_tesla_world/assets/models/grab3d/characters/judge.glb",
+    "rigged": true,
+    "tris_before": 300080,
+    "tris_after": 11498,
+    "mb_before": 13.04,
+    "mb_after": 0.79,
+    "size_m": [
+      1.34,
+      2.78,
+      1.57
+    ],
+    "animations": [
+      "run",
+      "walk"
+    ]
+  },
+  {
+    "category": "characters",
+    "slug": "man-in-t-shirt",
+    "path": "sim/godot_tesla_world/assets/models/grab3d/characters/man-in-t-shirt.glb",
+    "rigged": true,
+    "tris_before": 300080,
+    "tris_after": 11498,
+    "mb_before": 12.7,
+    "mb_after": 0.76,
+    "size_m": [
+      1.34,
+      2.88,
+      1.57
+    ],
+    "animations": [
+      "run",
+      "walk"
+    ]
+  },
+  {
+    "category": "characters",
+    "slug": "mechanic",
+    "path": "sim/godot_tesla_world/assets/models/grab3d/characters/mechanic.glb",
+    "rigged": true,
+    "tris_before": 300080,
+    "tris_after": 11498,
+    "mb_before": 13.68,
+    "mb_after": 0.86,
+    "size_m": [
+      1.34,
+      2.89,
+      1.57
+    ],
+    "animations": [
+      "run",
+      "walk"
+    ]
+  },
+  {
+    "category": "characters",
+    "slug": "teen-girl",
+    "path": "sim/godot_tesla_world/assets/models/grab3d/characters/teen-girl.glb",
+    "rigged": true,
+    "tris_before": 300080,
+    "tris_after": 11498,
+    "mb_before": 13.8,
+    "mb_after": 0.86,
+    "size_m": [
+      1.34,
+      2.69,
+      1.57
+    ],
+    "animations": [
+      "run",
+      "walk"
+    ]
+  },
+  {
+    "category": "city",
+    "slug": "bollard",
+    "path": "sim/godot_tesla_world/assets/models/grab3d/city/bollard.glb",
+    "rigged": false,
+    "tris_before": 1180,
+    "tris_after": 1180,
+    "mb_before": 0.17,
+    "mb_after": 0.09,
+    "size_m": [
+      0.2,
+      1.0,
+      0.2
+    ],
+    "animations": []
+  },
+  {
+    "category": "city",
+    "slug": "bus-stop-shelter",
+    "path": "sim/godot_tesla_world/assets/models/grab3d/city/bus-stop-shelter.glb",
+    "rigged": false,
+    "tris_before": 10972,
+    "tris_after": 2596,
+    "mb_before": 1.64,
+    "mb_after": 0.26,
+    "size_m": [
+      3.13,
+      2.52,
+      1.71
+    ],
+    "animations": []
+  },
+  {
+    "category": "city",
+    "slug": "fire-hydrant",
+    "path": "sim/godot_tesla_world/assets/models/grab3d/city/fire-hydrant.glb",
+    "rigged": false,
+    "tris_before": 14604,
+    "tris_after": 2600,
+    "mb_before": 1.56,
+    "mb_after": 0.28,
+    "size_m": [
+      0.43,
+      0.74,
+      0.39
+    ],
+    "animations": []
+  },
+  {
+    "category": "city",
+    "slug": "mailbox",
+    "path": "sim/godot_tesla_world/assets/models/grab3d/city/mailbox.glb",
+    "rigged": false,
+    "tris_before": 3298,
+    "tris_after": 2600,
+    "mb_before": 0.76,
+    "mb_after": 0.21,
+    "size_m": [
+      0.49,
+      1.3,
+      0.57
+    ],
+    "animations": []
+  },
+  {
+    "category": "city",
+    "slug": "newspaper-stand",
+    "path": "sim/godot_tesla_world/assets/models/grab3d/city/newspaper-stand.glb",
+    "rigged": false,
+    "tris_before": 3464,
+    "tris_after": 2598,
+    "mb_before": 1.0,
+    "mb_after": 0.24,
+    "size_m": [
+      0.54,
+      1.0,
+      0.49
+    ],
+    "animations": []
+  },
+  {
+    "category": "city",
+    "slug": "park-bench",
+    "path": "sim/godot_tesla_world/assets/models/grab3d/city/park-bench.glb",
+    "rigged": false,
+    "tris_before": 8656,
+    "tris_after": 2600,
+    "mb_before": 0.92,
+    "mb_after": 0.19,
+    "size_m": [
+      1.8,
+      0.88,
+      0.7
+    ],
+    "animations": []
+  },
+  {
+    "category": "city",
+    "slug": "parking-meter",
+    "path": "sim/godot_tesla_world/assets/models/grab3d/city/parking-meter.glb",
+    "rigged": false,
+    "tris_before": 7420,
+    "tris_after": 2599,
+    "mb_before": 1.08,
+    "mb_after": 0.25,
+    "size_m": [
+      0.3,
+      1.3,
+      0.23
+    ],
+    "animations": []
+  },
+  {
+    "category": "city",
+    "slug": "street-planter",
+    "path": "sim/godot_tesla_world/assets/models/grab3d/city/street-planter.glb",
+    "rigged": false,
+    "tris_before": 14468,
+    "tris_after": 2599,
+    "mb_before": 2.97,
+    "mb_after": 0.35,
+    "size_m": [
+      1.2,
+      1.05,
+      1.2
+    ],
+    "animations": []
+  },
+  {
+    "category": "city",
+    "slug": "trash-can",
+    "path": "sim/godot_tesla_world/assets/models/grab3d/city/trash-can.glb",
+    "rigged": false,
+    "tris_before": 5064,
+    "tris_after": 2599,
+    "mb_before": 0.97,
+    "mb_after": 0.29,
+    "size_m": [
+      0.59,
+      0.95,
+      0.59
+    ],
+    "animations": []
+  },
+  {
+    "category": "buildings",
+    "slug": "newsstand-kiosk",
+    "path": "sim/godot_tesla_world/assets/models/grab3d/buildings/newsstand-kiosk.glb",
+    "rigged": false,
+    "tris_before": 17788,
+    "tris_after": 4797,
+    "mb_before": 1.16,
+    "mb_after": 0.35,
+    "size_m": [
+      3.89,
+      3.84,
+      4.34
+    ],
+    "animations": []
+  },
+  {
+    "category": "buildings",
+    "slug": "subway-station-entrance",
+    "path": "sim/godot_tesla_world/assets/models/grab3d/buildings/subway-station-entrance.glb",
+    "rigged": false,
+    "tris_before": 15500,
+    "tris_after": 4798,
+    "mb_before": 1.15,
+    "mb_after": 0.31,
+    "size_m": [
+      7.06,
+      7.66,
+      12.06
+    ],
+    "animations": []
+  },
+  {
+    "category": "nature",
+    "slug": "birch-tree",
+    "path": "sim/godot_tesla_world/assets/models/grab3d/nature/birch-tree.glb",
+    "rigged": false,
+    "tris_before": 11456,
+    "tris_after": 3599,
+    "mb_before": 0.9,
+    "mb_after": 0.37,
+    "size_m": [
+      3.19,
+      6.7,
+      2.9
+    ],
+    "animations": []
+  },
+  {
+    "category": "nature",
+    "slug": "hedge-row",
+    "path": "sim/godot_tesla_world/assets/models/grab3d/nature/hedge-row.glb",
+    "rigged": false,
+    "tris_before": 19326,
+    "tris_after": 3600,
+    "mb_before": 1.28,
+    "mb_after": 0.34,
+    "size_m": [
+      2.03,
+      1.13,
+      0.76
+    ],
+    "animations": []
+  },
+  {
+    "category": "nature",
+    "slug": "maple-tree",
+    "path": "sim/godot_tesla_world/assets/models/grab3d/nature/maple-tree.glb",
+    "rigged": false,
+    "tris_before": 17078,
+    "tris_after": 3600,
+    "mb_before": 1.6,
+    "mb_after": 0.33,
+    "size_m": [
+      6.81,
+      4.75,
+      5.73
+    ],
+    "animations": []
+  },
+  {
+    "category": "nature",
+    "slug": "oak-tree",
+    "path": "sim/godot_tesla_world/assets/models/grab3d/nature/oak-tree.glb",
+    "rigged": false,
+    "tris_before": 10489,
+    "tris_after": 3600,
+    "mb_before": 0.76,
+    "mb_after": 0.33,
+    "size_m": [
+      7.64,
+      6.88,
+      7.54
+    ],
+    "animations": []
+  }
+]

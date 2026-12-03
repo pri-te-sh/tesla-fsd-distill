@@ -42,6 +42,7 @@ var collider_radius: float = 0.34
 var collider_height: float = 1.7
 var _anim_player: AnimationPlayer = null
 var _walk_anim: String = ""
+var _run_anim: String = ""
 var _idle_anim: String = ""
 
 
@@ -232,11 +233,13 @@ func _load_model() -> void:
 	_anim_player = _find_anim_player(inst)
 	if _anim_player != null:
 		var anim_list: PackedStringArray = _anim_player.get_animation_list()
-		# Auto-detect exact Walk and Idle clips (handles Quaternius 'CharacterArmature|...|Walk' & 'Idle'!)
+		# Auto-detect exact Walk, Run, and Idle clips (supports Grab3D 'walk'/'run' & Quaternius rigs!)
 		for a_name in anim_list:
 			var low: String = a_name.to_lower()
 			if _walk_anim.is_empty() and (a_name == preferred_anim or low.ends_with("|walk") or low == "walk"):
 				_walk_anim = a_name
+			if _run_anim.is_empty() and (low.ends_with("|run") or low == "run"):
+				_run_anim = a_name
 			if _idle_anim.is_empty() and (low.ends_with("|idle") or low == "idle"):
 				_idle_anim = a_name
 		if _walk_anim.is_empty():
@@ -246,7 +249,7 @@ func _load_model() -> void:
 					break
 		if _walk_anim.is_empty() and anim_list.size() > 0:
 			_walk_anim = anim_list[0]
-		for clip in [_walk_anim, _idle_anim]:
+		for clip in [_walk_anim, _run_anim, _idle_anim]:
 			if not clip.is_empty():
 				var anim: Animation = _anim_player.get_animation(clip)
 				if anim != null:
@@ -255,6 +258,8 @@ func _load_model() -> void:
 			_anim_player.play(_idle_anim)
 		elif not _walk_anim.is_empty():
 			_anim_player.play(_walk_anim)
+			_anim_player.seek(0.0, true)
+			_anim_player.pause()
 
 
 func _disable_shadows_recursive(node: Node) -> void:
@@ -285,10 +290,12 @@ func _disable_shadows_recursive(node: Node) -> void:
 					dup.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
 					dup.albedo_color.a = 1.0
 					dup.roughness = maxf(dup.roughness, 0.55)
-					if mname == "skin":
-						dup.albedo_color = chosen_skin
-					elif mname in ["shirt", "sweater", "jacket", "top", "dress", "coat", "main"] and _rng.randf() < 0.65:
-						dup.albedo_color = chosen_top
+					# Only recolor untextured flat-shaded meshes; keep photorealistic Grab3D PBR textures intact!
+					if dup.albedo_texture == null:
+						if mname == "skin":
+							dup.albedo_color = chosen_skin
+						elif mname in ["shirt", "sweater", "jacket", "top", "dress", "coat", "main"] and _rng.randf() < 0.65:
+							dup.albedo_color = chosen_top
 					mi.set_surface_override_material(s, dup)
 	for child in node.get_children():
 		_disable_shadows_recursive(child)
@@ -308,10 +315,12 @@ func _set_walking_anim(walking: bool, speed_mult: float = 1.0) -> void:
 	if _anim_player == null:
 		return
 	if walking:
-		if not _walk_anim.is_empty():
-			_anim_player.speed_scale = clampf(anim_speed * speed_mult, 0.85, 2.2)
-			if _anim_player.current_animation != _walk_anim or not _anim_player.is_playing():
-				_anim_player.play(_walk_anim, 0.18)
+		var use_run: bool = speed_mult >= 1.48 and not _run_anim.is_empty()
+		var clip: String = _run_anim if use_run else _walk_anim
+		if not clip.is_empty():
+			_anim_player.speed_scale = clampf(anim_speed * (speed_mult * 0.72 if use_run else speed_mult), 0.85, 2.0)
+			if _anim_player.current_animation != clip or not _anim_player.is_playing():
+				_anim_player.play(clip, 0.18)
 	else:
 		if not _idle_anim.is_empty():
 			_anim_player.speed_scale = 1.0

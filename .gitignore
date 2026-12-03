@@ -27,3 +27,4 @@ artifacts/fsd_v2/*
 !artifacts/fsd_v2/*_fp16.onnx
 !artifacts/fsd_v2/*.json
 artifacts/fsd_v2/backups/
+sim/assets_src/grab3d_raw/
