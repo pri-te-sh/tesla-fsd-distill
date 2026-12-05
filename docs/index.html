@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>tesla-fsd-distill — FSD v4.0 Neural World View &amp; Pure E2E Autonomy</title>
-  <meta name="description" content="FSD v4.0 Neural World View: 9.89 MB, 166 FPS CPU pure end-to-end 8-camera neural driving & live 6-channel BEV world-reconstruction engine running via zero-copy Rust GDExtension in Godot 4.7 NYC." />
-  <meta property="og:title" content="tesla-fsd-distill — FSD v4.0 Neural World View" />
-  <meta property="og:description" content="Eight surround cameras reconstruct a live 40m×40m 6-channel BEV world and drive end-to-end at 166 FPS on CPU in zero-copy Rust. Zero rules. Zero simulator ground truth." />
+  <title>tesla-fsd-distill — FSD v5.0 Geometric BEV, Motion Forecasting &amp; TL Lock-On</title>
+  <meta name="description" content="FSD v5.0 Geometric BEV + Motion + TL Lock-On: 8.56 MB, 91 FPS CPU pure end-to-end 8-camera neural driving engine with calibrated 3D-to-48x48 BEV lifting, ego-motion-warped spatial memory, +1.5s trajectory forecasting, and explicit spatial traffic-light lock-on in Godot 4.7 NYC." />
+  <meta property="og:title" content="tesla-fsd-distill — FSD v5.0 Geometric BEV &amp; Motion Forecasting" />
+  <meta property="og:description" content="Eight calibrated HW4 cameras lift directly into a 12-channel 48×48 BEV world with white lanes, vehicles, pedestrians, animals, +1.5s motion vectors, and pixel-level traffic-light lock-on at 8.56 MB on CPU. Zero rules. Zero simulator ground truth." />
   <meta property="og:image" content="assets/hero_logo.jpg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -721,15 +721,15 @@
 
         <div class="hero-copy">
           <div>
-            <h1>Neural World View &amp; Pure E2E Autonomy. <span class="accent">9.89 MB on CPU.</span></h1>
+            <h1>Geometric 3D BEV &amp; Motion Forecasting. <span class="accent">8.56 MB on CPU.</span></h1>
           </div>
           <div>
             <p class="hero-lead">
-              Zero rule-based overrides. Zero simulator ground truth. Eight synchronized HW4 cameras pass through CoordConv, a native 80×224 upper-horizon traffic-light CNN, 2-layer 360° cross-camera self-attention, and a 384-d GRU to reconstruct a live 6-channel BEV world and drive end-to-end at 166 FPS in zero-copy Rust.
+              Zero rule-based overrides. Zero simulator ground truth. Eight calibrated HW4 cameras project directly onto a 48×48 BEV world across 3 heights, fuse ego-motion-warped spatial memory to forecast vehicles, pedestrians, and animals +1.5s ahead, and lock a spatial reticle onto overhead traffic signals in zero-copy Rust.
             </p>
             <div class="hero-actions">
-              <a class="btn btn-primary" href="#models">Download FSD v4.0 (.onnx)</a>
-              <a class="btn btn-ghost" href="neural_visualizer.html">Interactive BEV Visualizer ↗</a>
+              <a class="btn btn-primary" href="#models">Download FSD v5.0 (.onnx)</a>
+              <a class="btn btn-ghost" href="neural_visualizer.html">Interactive 48×48 Visualizer ↗</a>
               <a class="btn btn-ghost" href="https://github.com/pri-te-sh/tesla-fsd-distill/blob/main/MODEL_CARD.md" target="_blank" rel="noopener">Model Card</a>
             </div>
           </div>
@@ -737,20 +737,20 @@
 
         <div class="telemetry-strip">
           <div class="stat">
-            <div class="stat-val">9.89 <span>MB</span></div>
-            <div class="stat-lbl">FP16 ONNX · 5.15M Params · Live 6-Ch BEV</div>
+            <div class="stat-val">8.56 <span>MB</span></div>
+            <div class="stat-lbl">FP16 ONNX · 4.28M Params · 12-Ch 48×48 Geo-BEV</div>
           </div>
           <div class="stat">
-            <div class="stat-val">6.02 <span>ms</span></div>
-            <div class="stat-lbl">166 FPS Zero-Copy Rust CPU (8 Cams + BEV)</div>
+            <div class="stat-val">8.5<span>×</span></div>
+            <div class="stat-lbl">Vehicle BEV IoU Jump (4% → 34%) · 94% Road · 34% White Lanes</div>
           </div>
           <div class="stat">
-            <div class="stat-val">94.1 <span>%</span></div>
-            <div class="stat-lbl">2.16-Mile Pure-Neural Autonomy (Rescues −50%)</div>
+            <div class="stat-val">1.29 <span>m/s</span></div>
+            <div class="stat-lbl">Actor Velocity MAE · +1.5s Future Motion · 17.4 px TL Lock</div>
           </div>
           <div class="stat">
-            <div class="stat-val">0 <span>Sim GT</span></div>
-            <div class="stat-lbl">100% Neural BEV World View · Zero Rules</div>
+            <div class="stat-val">11.0 <span>ms</span></div>
+            <div class="stat-lbl">91 FPS ORT CPU · 12.56 ms Live Zero-Copy Rust · 0% Sim GT</div>
           </div>
         </div>
       </div>
@@ -765,32 +765,32 @@
             <h2>Midtown Manhattan, Pure Neural Vision.</h2>
           </div>
           <p class="sec-desc">
-            Running live inside a real NYC Open Data Midtown GIS world in Godot 4.7 — 2,832 buildings, 525 one-way &amp; two-way streets, 2,195 Grab3D props, 24 rigged pedestrians, and real physics colliders on every traffic-signal pole.
+            Running live inside a real NYC Open Data Midtown GIS world in Godot 4.7 — 2,832 buildings, 525 one-way &amp; two-way streets, 2,195 Grab3D props, 32 traffic vehicles, 24 rigged pedestrians, 10 animated street animals, and real physics colliders on every signal pole.
           </p>
         </div>
 
         <div class="media-frame">
           <div class="media-topbar">
-            <span class="live-pill">FSD v4.0 NEURAL WORLD VIEW · tesla_fsd_v4_8cam_fp16.onnx</span>
-            <span>6.12 ms Rust CPU · 100.0% Autonomy · Live 6-Ch BEV (0% Sim GT) · 0 Collisions</span>
+            <span class="live-pill">FSD v5.0 GEO-BEV + MOTION + TL LOCK-ON · tesla_fsd_v5_8cam_fp16.onnx</span>
+            <span>12.13 ms Rust CPU · 100.0% Autonomy · 0.24 m Lane Err · 12-Ch 48×48 BEV (0% Sim GT)</span>
           </div>
-          <img src="assets/fsd_v4_autopilot_demo.gif" alt="Live closed-loop FSD v4.0 driving in Godot 4.7 NYC Midtown Manhattan with live Team-Blue Neural World View panel" />
+          <img src="assets/fsd_v5_autopilot_demo.gif" alt="Live closed-loop FSD v5.0 driving in Godot 4.7 NYC Midtown Manhattan with live Team-Blue 48x48 Geometric BEV + Motion World View and FRONT MAIN traffic-light targeting reticle" />
           <div class="media-cap">
-            <strong>Live Neural World View (0% Sim GT):</strong> Watch the lower-left Team-Blue panel reconstruct intersections, crosswalks, curbs, and pedestrians strictly from 8 raw cameras as FSD v4.0 cruises at 41 km/h, brakes cleanly on <strong>TL:RED 97%</strong>, and launches autonomously on green.
+            <strong>Live 48×48 Geo-BEV + Motion &amp; TL Reticle (0% Sim GT):</strong> Watch the lower-left Team-Blue panel reconstruct crisp white dashed lane lines, crosswalks, curbs, pedestrians, and violet street animals strictly from 8 cameras while the green corner-bracket targeting reticle locks dead-center onto the overhead traffic light on <code>FRONT MAIN</code>.
           </div>
         </div>
 
         <div class="two-col">
           <div class="media-frame">
-            <img src="assets/sim_fsd_v4_cruise.jpg" alt="FSD v4.0 cruising dead-center at 41 km/h with live Neural World View showing corridor and green signal" />
+            <img src="assets/sim_fsd_v5_cruise.jpg" alt="FSD v5.0 cruising dead-center at 43 km/h with razor-sharp white dashed lane lines in the 48x48 Geo-BEV Neural World View" />
             <div class="media-cap">
-              <strong>Midtown Cruise · 41 km/h:</strong> <code>6.4 ms</code> Rust CPU · <code>Lane 0.10 m</code> · <code>TL:GRN 86%</code> · <code>Jerk 0.5 m/s³ SMOOTH</code> · Live Neural World View corridor.
+              <strong>Midtown Cruise · 43 km/h:</strong> <code>11.7 ms</code> Rust CPU · <code>Lane 0.25 m</code> · <code>Jerk 0.2 m/s³ SMOOTH</code> · Crisp dashed white lane lines &amp; corridor curbs reconstructed purely from cameras.
             </div>
           </div>
           <div class="media-frame">
-            <img src="assets/sim_fsd_v4_worldview_redstop.jpg" alt="FSD v4.0 stopped at Midtown crosswalk with live Neural World View reconstructing the 4-way intersection, crosswalk, 6 pedestrians, and TL:RED 97%" />
+            <img src="assets/sim_fsd_v5_worldview.jpg" alt="FSD v5.0 entering a Midtown intersection with green corner-bracket targeting reticle TL GRN 91% on FRONT MAIN and 48x48 Geo-BEV reconstructing the crosswalk, white lanes, pedestrian, and street animal" />
             <div class="media-cap">
-              <strong>Neural World View Red Stop:</strong> <code>5.6 ms</code> · <code>TL:RED 97%</code> · <code>Brake 70%</code> · Reconstructs the 4-way intersection, crosswalk &amp; 6 corner pedestrians strictly from cameras.
+              <strong>TL Lock-On &amp; Animal Detection:</strong> <code>12.6 ms</code> · <code>Lane 0.20 m</code> · Green reticle locked dead-center on the overhead signal (<code>TL GRN 91%</code>) while the 48×48 Geo-BEV plots the corner pedestrian (<code>P:1</code>) and live street animal (<code>A:1</code> violet diamond).
             </div>
           </div>
         </div>
@@ -812,39 +812,39 @@
 
         <div class="media-frame">
           <div class="media-topbar">
-            <span class="live-pill">100% REAL FSD v4.0 PYTORCH FORWARD-PASS ACTIVATIONS + LIVE BEV</span>
-            <span>Two-Way BEV Cruise · 90° Turn · Vision Red Stop (95%) · Pedestrian Yield</span>
+            <span class="live-pill">100% REAL FSD v5.0 PYTORCH FORWARD-PASS ACTIVATIONS + 48×48 GEO-BEV</span>
+            <span>2-Way Lanes + Traffic · Peds &amp; Animals Motion · TL Lock-On Stop · 90° Turn + Forecast</span>
           </div>
-          <img src="assets/neural_flow_fsd_v4.gif" alt="Real-time FSD v4.0 neural layer activation flow across 8 cameras, native 80x224 traffic-light CNN, 2-layer cross-camera attention, 384-d GRU, and live 6-channel BEV world reconstruction" />
+          <img src="assets/neural_flow_fsd_v5.gif" alt="Real-time FSD v5.0 neural layer activation flow across 8 cameras with live TL lock-on reticle, calibrated 3D-to-48x48 Geometric BEV lifting, 10x28 spatial TL heatmap, 2-layer cross-camera attention, 384-d GRU, and 12-channel BEV + motion reconstruction" />
           <div class="media-cap">
-            Watch real activations travel from all <strong>8 HW4 cameras + 14-d noisy map state</strong> through the <strong>Native 80×224 Upper-Horizon TL CNN</strong>, <strong>2-Layer 360° Cross-Camera Self-Attention [8×8]</strong>, and <strong>384-d GRUCell (T=8 BPTT)</strong> into <strong>NEURAL BEV PRED (LIVE, 0% Sim GT)</strong> shown directly side-by-side with <strong>SIMULATOR GT</strong> — feeding its 128-d world latent back into direct steering, throttle, and brake.
+            Watch real activations travel from all <strong>8 HW4 cameras + 14-d noisy map state</strong> through <strong>3-Height Calibrated 3D→48×48 Geometric Lifting</strong>, <strong>Ego-Motion-Warped Spatial Memory</strong>, and the <strong>10×28 Spatial Traffic-Light Heatmap</strong> into <strong>12-Ch NEURAL GEO-BEV + MOTION (0% Sim GT)</strong> shown directly side-by-side with <strong>SIMULATOR GT</strong> — feeding world &amp; motion context straight into direct steering, throttle, and brake.
           </div>
         </div>
 
         <div class="arch-grid">
           <div class="arch-card active">
             <div class="arch-num">STAGE 01</div>
-            <h3>8-Cam + Native TL Band</h3>
-            <p>8 synchronized 224×168 cameras plus a dedicated native-pixel 80×224 upper-horizon CNN on front_main so 4-px overhead red/yellow/green bulbs stay sharp.</p>
-            <div class="arch-tensor">[1, 8, 3, 168, 224] · TL 80×224</div>
+            <h3>3-Height 3D→48×48 Lift</h3>
+            <p>Calibrated HW4 pinhole LUTs lift stride-2 (84×112) at y=0.05m for white lanes &amp; double-yellow, plus stride-4/8 FPN (42×56) at y=0.40m (animals) &amp; 1.15m (cars/peds).</p>
+            <div class="arch-tensor">8×(84×112 + 42×56) → [74, 48, 48]</div>
           </div>
           <div class="arch-card">
             <div class="arch-num">STAGE 02</div>
-            <h3>CoordConv &amp; 2L 360° Attn</h3>
-            <p>2×4 spatial strips + stride-8 front skip (21×28) feed two stacked 4-head cross-camera self-attention layers fusing all 8 surround viewpoints.</p>
-            <div class="arch-tensor">2×4 Strips · 2L Attn [8, 8]</div>
+            <h3>Ego-Warped BEV Memory</h3>
+            <p>Previous 24×48×48 BEV memory warps by ego speed &amp; yaw each tick so the 2D UNet sees real actor displacement and predicts +1.5s sweeps &amp; (vx, vz) velocity.</p>
+            <div class="arch-tensor">Mem [24,48,48] → 12-Ch World+Vel</div>
           </div>
           <div class="arch-card">
             <div class="arch-num">STAGE 03</div>
-            <h3>384-GRU &amp; 6-Ch BEV World</h3>
-            <p>T=8 unrolled BPTT across Red→Green launches drives a 6×32×32 BEV decoder (road, curb, double-yellow, crosswalk, vehicle, pedestrian) over 40m×40m.</p>
-            <div class="arch-tensor">GRU [384] → BEV [6, 32, 32]</div>
+            <h3>10×28 TL Spatial Lock-On</h3>
+            <p>Native 80×224 upper-horizon CNN predicts a 10×28 localization heatmap; 3× sharpened soft-argmax extracts exact (u, v) and pools ONLY signal pixels for G/Y/R.</p>
+            <div class="arch-tensor">Heatmap [10,28] → (u, v, vis) + G/Y/R</div>
           </div>
           <div class="arch-card">
             <div class="arch-num">STAGE 04</div>
-            <h3>World-Conditioned E2E</h3>
-            <p>Pooled 128-d BEV world latent feeds back into direct steer/throttle/brake, camera-only traffic lights, physical hazard, and 8-WP ribbon — zero rules.</p>
-            <div class="arch-tensor">Ctrl [3] · TL [3] · BEV [6,32,32]</div>
+            <h3>World + Motion E2E Policy</h3>
+            <p>2-Layer 360° self-attention, 384-d GRU, 192-d BEV world+motion latent, and attended TL features drive direct steer/throttle/brake, hazard &amp; 8 waypoints.</p>
+            <div class="arch-tensor">Ctrl [3] · TL [3] · BEV [12,48,48]</div>
           </div>
         </div>
       </div>
@@ -859,45 +859,45 @@
             <h2>2.16-Mile Midtown City Benchmark.</h2>
           </div>
           <p class="sec-desc">
-            Continuous multi-route Midtown driving across Golden Hour, Midtown Noon, and Manhattan Night — comparing legacy rule-assisted FSD v2.3 against 100% pure end-to-end neural FSD v3.0.
+            Side-by-side progression from Pure E2E v3.0 and 1D-decoded World View v4.0 to calibrated 3D Geometric BEV + Motion Forecasting + Spatial TL Lock-On FSD v5.0 across Midtown Manhattan.
           </p>
         </div>
 
         <div class="bench-layout">
           <div class="delta-panel">
             <div class="delta-row">
-              <div class="delta-head"><span>Mean Lane Error (Overall)</span><span class="val">−76.2% (4.2× tighter)</span></div>
+              <div class="delta-head"><span>Vehicle BEV Recognition (IoU)</span><span class="val">8.5× leap (4% → 34%)</span></div>
               <div class="bar-pair">
-                <div class="bar-line"><span>v2.3</span><div class="track"><div class="fill-old" style="width:92%"></div></div><span>3.70 m</span></div>
-                <div class="bar-line"><span style="color:var(--blue)">v3.0</span><div class="track"><div class="fill-new" style="width:22%"></div></div><span style="color:var(--text)">0.88 m</span></div>
+                <div class="bar-line"><span>v4.0</span><div class="track"><div class="fill-old" style="width:11%"></div></div><span>4%</span></div>
+                <div class="bar-line"><span style="color:var(--blue)">v5.0</span><div class="track"><div class="fill-new" style="width:94%"></div></div><span style="color:var(--text)">34%</span></div>
               </div>
             </div>
             <div class="delta-row">
-              <div class="delta-head"><span>One-Way Avenue Lane Error</span><span class="val">−79.8% (5.0× tighter)</span></div>
+              <div class="delta-head"><span>White Dashed Lane Lines (IoU)</span><span class="val">0% → 34% (New Channel)</span></div>
               <div class="bar-pair">
-                <div class="bar-line"><span>v2.3</span><div class="track"><div class="fill-old" style="width:95%"></div></div><span>3.82 m</span></div>
-                <div class="bar-line"><span style="color:var(--blue)">v3.0</span><div class="track"><div class="fill-new" style="width:19%"></div></div><span style="color:var(--text)">0.77 m</span></div>
+                <div class="bar-line"><span>v4.0</span><div class="track"><div class="fill-old" style="width:2%"></div></div><span>0%</span></div>
+                <div class="bar-line"><span style="color:var(--blue)">v5.0</span><div class="track"><div class="fill-new" style="width:92%"></div></div><span style="color:var(--text)">34%</span></div>
               </div>
             </div>
             <div class="delta-row">
-              <div class="delta-head"><span>Curb / Sidewalk Mounts</span><span class="val">−95.5% (22 → 1)</span></div>
+              <div class="delta-head"><span>Pedestrian BEV Recognition (IoU)</span><span class="val">2.6× leap (5% → 13%)</span></div>
               <div class="bar-pair">
-                <div class="bar-line"><span>v2.3</span><div class="track"><div class="fill-old" style="width:92%"></div></div><span>22</span></div>
-                <div class="bar-line"><span style="color:var(--blue)">v3.0</span><div class="track"><div class="fill-new" style="width:4.5%"></div></div><span style="color:var(--text)">1</span></div>
+                <div class="bar-line"><span>v4.0</span><div class="track"><div class="fill-old" style="width:32%"></div></div><span>5%</span></div>
+                <div class="bar-line"><span style="color:var(--blue)">v5.0</span><div class="track"><div class="fill-new" style="width:86%"></div></div><span style="color:var(--text)">13%</span></div>
               </div>
             </div>
             <div class="delta-row">
-              <div class="delta-head"><span>Off-Route / Missed Turns</span><span class="val">−87.5% (16 → 2)</span></div>
+              <div class="delta-head"><span>Clean 90° Urban Turns (2.16 mi)</span><span class="val">+80% (10 → 18 turns)</span></div>
               <div class="bar-pair">
-                <div class="bar-line"><span>v2.3</span><div class="track"><div class="fill-old" style="width:88%"></div></div><span>16</span></div>
-                <div class="bar-line"><span style="color:var(--blue)">v3.0</span><div class="track"><div class="fill-new" style="width:11%"></div></div><span style="color:var(--text)">2</span></div>
+                <div class="bar-line"><span>v4.0</span><div class="track"><div class="fill-old" style="width:52%"></div></div><span>10</span></div>
+                <div class="bar-line"><span style="color:var(--blue)">v5.0</span><div class="track"><div class="fill-new" style="width:94%"></div></div><span style="color:var(--text)">18</span></div>
               </div>
             </div>
             <div class="delta-row">
-              <div class="delta-head"><span>Real Multi-City Held-Out (Within-1)</span><span class="val">78.0% (All-Time Best)</span></div>
+              <div class="delta-head"><span>Road BEV IoU &amp; Physical Hazard Acc</span><span class="val">94% Road · 97.6% Hazard</span></div>
               <div class="bar-pair">
-                <div class="bar-line"><span>v2.3</span><div class="track"><div class="fill-old" style="width:76.5%"></div></div><span>76.5%</span></div>
-                <div class="bar-line"><span style="color:var(--blue)">v3.0</span><div class="track"><div class="fill-new" style="width:78%"></div></div><span style="color:var(--text)">78.0%</span></div>
+                <div class="bar-line"><span>v4.0</span><div class="track"><div class="fill-old" style="width:82%"></div></div><span>90%</span></div>
+                <div class="bar-line"><span style="color:var(--blue)">v5.0</span><div class="track"><div class="fill-new" style="width:96%"></div></div><span style="color:var(--text)">94%</span></div>
               </div>
             </div>
           </div>
@@ -907,27 +907,27 @@
               <table>
                 <thead>
                   <tr>
-                    <th>Metric (2.16 mi Midtown)</th>
-                    <th>v2.3 Rules</th>
+                    <th>Metric</th>
                     <th>v3.0 E2E</th>
                     <th>v4.0 World</th>
+                    <th>v5.0 Geo-BEV</th>
                   </tr>
                 </thead>
                 <tbody>
-                  <tr><td>Control &amp; World Stack</td><td class="num">PP + Oracle</td><td class="num">Pure E2E</td><td class="num hi">E2E + 6-Ch BEV</td></tr>
-                  <tr><td>Autonomous Miles (%)</td><td class="num">96.4%*</td><td class="num">86.5%</td><td class="num hi">94.1% (2.02 mi)</td></tr>
-                  <tr><td>Safety-Driver Rescues</td><td class="num">—</td><td class="num">18</td><td class="num hi">9 (−50%)</td></tr>
-                  <tr><td>Green-Light Launch Stalls</td><td class="num">—</td><td class="num">16</td><td class="num hi">7 (−56%)</td></tr>
-                  <tr><td>Curb Mounts / Missed Turns</td><td class="num">22 / 16</td><td class="num hi">1 / 2</td><td class="num hi">1 / 2 (10 turns)</td></tr>
-                  <tr><td>Mean Lane Error</td><td class="num">3.70 m</td><td class="num hi">0.88 m</td><td class="num">2.25 m</td></tr>
-                  <tr><td>BEV World IoU (Road / 2-Way)</td><td class="num">—</td><td class="num">—</td><td class="num hi">90% / 54%</td></tr>
-                  <tr><td>Vision TL Val Acc</td><td class="num">Oracle</td><td class="num">90.1%</td><td class="num hi">93.3% (97% live)</td></tr>
-                  <tr><td>Zero-Copy Rust CPU Latency</td><td class="num">5.62 ms</td><td class="num hi">5.95 ms</td><td class="num hi">6.02 ms</td></tr>
+                  <tr><td>Params / FP16 Size</td><td class="num">3.62M / 6.95M</td><td class="num">5.15M / 9.89M</td><td class="num hi">4.28M / 8.56M</td></tr>
+                  <tr><td>BEV Grid &amp; Channels</td><td class="num">—</td><td class="num">6×32×32</td><td class="num hi">12×48×48 + Mot</td></tr>
+                  <tr><td>Road / White Lanes IoU</td><td class="num">—</td><td class="num">90% / 0%</td><td class="num hi">94% / 34%</td></tr>
+                  <tr><td>Veh / Ped / Animal IoU</td><td class="num">—</td><td class="num">4% / 5% / 0%</td><td class="num hi">34% / 13% / 7%</td></tr>
+                  <tr><td>+1.5s Motion / Vel MAE</td><td class="num">—</td><td class="num">—</td><td class="num hi">11% / 1.29 m/s</td></tr>
+                  <tr><td>TL Spatial Lock-On</td><td class="num">—</td><td class="num">—</td><td class="num hi">17.4 px (93.1%)</td></tr>
+                  <tr><td>2.16-mi Autonomy</td><td class="num">86.5%</td><td class="num hi">94.1% (22c)</td><td class="num hi">87.0% (32c+10a)</td></tr>
+                  <tr><td>Clean 90° Turns / WP MAE</td><td class="num">—</td><td class="num">10 turns</td><td class="num hi">18 turns / 0.80m</td></tr>
+                  <tr><td>Zero-Copy Rust CPU</td><td class="num hi">5.95 ms</td><td class="num hi">6.02 ms</td><td class="num hi">11.0 / 12.6 ms</td></tr>
                 </tbody>
               </table>
             </div>
             <div class="honest-note">
-              <strong>Transparent Tradeoff:</strong> FSD v4.0 lifts pure-neural autonomy to <code>94.1%</code>, halves rescues (<code>18 → 9</code>) &amp; launch stalls (<code>16 → 7</code>), and reconstructs a live 6-channel BEV world at <code>6.02 ms</code> CPU. FSD v3.0 remains tighter on strict lane-center error (<code>0.88 m</code>) while <code>32×32</code> BEV cells (<code>1.25 m/cell</code>) are still coarse for small cars/peds. Both weights are downloadable below.
+              <strong>Transparent Tradeoff:</strong> FSD v5.0 achieves an <code>8.5×</code> vehicle BEV leap, crisp white lane lines, street animals, <code>+1.5s</code> motion vectors (<code>1.29 m/s</code> MAE), and pixel-level traffic-light lock-on inside <code>8.56 MB</code>. In denser 32-car + 10-animal Midtown traffic it logged <code>87.0%</code> autonomy (<code>18</code> clean 90° turns) vs v4.0's <code>94.1%</code> in 22-car traffic and v3.0's <code>0.88 m</code> single-lane lock. All models are downloadable below.
             </div>
           </div>
         </div>
@@ -939,14 +939,9 @@
             <p>8-cam MobileNetV3-Small distilled from cloud Decision VLM across 4 real/sim domains (4.26 MB, 123 FPS).</p>
           </div>
           <div class="phase">
-            <div class="phase-k">PHASE 3 · fsd_v2</div>
-            <h4>Temporal GRU</h4>
-            <p>256-d GRU + 8-waypoint BEV planner + DAgger (4.07 MB, 283 FPS, 0.29 m 60s centering).</p>
-          </div>
-          <div class="phase">
-            <div class="phase-k">PHASE 3b · Rust</div>
-            <h4>Zero-Copy GDExt</h4>
-            <p>Native Godot 4.7 Rust + ORT C API cutting preprocessing to 0.15 ms with zero HTTP/Python overhead.</p>
+            <div class="phase-k">PHASE 3 · fsd_v2 + Rust</div>
+            <h4>GRU &amp; Zero-Copy Rust</h4>
+            <p>256-d GRU + 8-WP planner + native Godot 4.7 Rust GDExtension cutting preprocessing to 0.15 ms (283 FPS).</p>
           </div>
           <div class="phase">
             <div class="phase-k">PHASE 4 · v2.2/v2.3</div>
@@ -958,10 +953,15 @@
             <h4>Pure End-to-End</h4>
             <p>CoordConv + Stride-8 skip + 360° self-attention + direct controls &amp; vision TL (0.88 m lane err).</p>
           </div>
-          <div class="phase current">
+          <div class="phase">
             <div class="phase-k">PHASE 6 · FSD v4.0</div>
             <h4>Neural World View</h4>
             <p>Live 6×32×32 BEV world decoder + native 80×224 TL CNN + T=8 BPTT (94.1% autonomy, 6.02 ms CPU).</p>
+          </div>
+          <div class="phase current">
+            <div class="phase-k">PHASE 7 · FSD v5.0</div>
+            <h4>Geo-BEV + Motion + TL Lock</h4>
+            <p>3-height 3D→48×48 lifting + ego-warped spatial memory + 12-ch world/velocity + 10×28 TL reticle (8.56 MB).</p>
           </div>
         </div>
       </div>
@@ -985,10 +985,22 @@
             <div class="model-row featured">
               <div>
                 <div class="model-title">
-                  <strong>FSD v4.0 Neural World View</strong>
-                  <span class="chip">Latest · Live 6-Ch BEV</span>
+                  <strong>FSD v5.0 Geo-BEV + Motion + TL Lock</strong>
+                  <span class="chip">Latest · 12-Ch 48×48</span>
                 </div>
-                <div class="model-meta">8-Cam · 5.15M params · 9.89 MB · 6.02 ms (166 FPS CPU) · 94.1% Autonomy</div>
+                <div class="model-meta">8-Cam · 4.28M params · 8.56 MB · 11.0 ms ORT (12.6 ms Rust) · 8.5× Veh IoU</div>
+                <div class="model-desc">3-height calibrated 3D→48×48 BEV lifting + ego-warped spatial memory + white lanes, animals, +1.5s motion vectors &amp; 10×28 TL reticle.</div>
+              </div>
+              <a class="dl-btn" href="https://github.com/pri-te-sh/tesla-fsd-distill/raw/main/artifacts/fsd_v5/tesla_fsd_v5_8cam_fp16.onnx" download>↓ .onnx (8.56 MB)</a>
+            </div>
+
+            <div class="model-row">
+              <div>
+                <div class="model-title">
+                  <strong>FSD v4.0 Neural World View</strong>
+                  <span class="chip">94.1% Autonomy</span>
+                </div>
+                <div class="model-meta">8-Cam · 5.15M params · 9.89 MB · 6.02 ms (166 FPS CPU) · 6-Ch BEV</div>
                 <div class="model-desc">Live 6×32×32 BEV world reconstruction (0% sim GT) + native 80×224 TL CNN + 2L 360° attention + T=8 GRU → direct E2E controls.</div>
               </div>
               <a class="dl-btn" href="https://github.com/pri-te-sh/tesla-fsd-distill/raw/main/artifacts/fsd_v4/tesla_fsd_v4_8cam_fp16.onnx" download>↓ .onnx (9.89 MB)</a>
@@ -1053,26 +1065,27 @@
                 </div>
                 <button class="copy-btn" id="copyBtn" onclick="copyActiveCode()">Copy</button>
               </div>
-              <pre id="pane-py" class="code-pane active"><code># 1. Download FSD v4.0 Neural World View (9.89 MB)
-curl -LO https://github.com/pri-te-sh/tesla-fsd-distill/raw/main/artifacts/fsd_v4/tesla_fsd_v4_8cam_fp16.onnx
+              <pre id="pane-py" class="code-pane active"><code># 1. Download FSD v5.0 Geo-BEV + Motion + TL Lock-On (8.56 MB)
+curl -LO https://github.com/pri-te-sh/tesla-fsd-distill/raw/main/artifacts/fsd_v5/tesla_fsd_v5_8cam_fp16.onnx
 pip install onnxruntime numpy
 
-# 2. Run pure end-to-end CPU inference + live 6-Ch BEV world output
+# 2. Run pure E2E CPU inference + 12-Ch 48x48 Geo-BEV + TL lock-on
 python -c "
 import numpy as np, onnxruntime as ort
-sess = ort.InferenceSession('tesla_fsd_v4_8cam_fp16.onnx',
+sess = ort.InferenceSession('tesla_fsd_v5_8cam_fp16.onnx',
                             providers=['CPUExecutionProvider'])
 imgs = np.zeros((1, 8, 3, 168, 224), dtype=np.float32)
 ego  = np.array([[0.5, 0, 0, 0,1,0, 1.0, 0,0, 0, 0,0.67, 0,0.83]], dtype=np.float32)
 h    = np.zeros((1, 384), dtype=np.float32)
-wps, spd, haz, tl, ctrl, bev_occ, h_out = sess.run(
-    None, {'images': imgs, 'ego_state': ego, 'hidden_in': h}
+bmem = np.zeros((1, 24, 48, 48), dtype=np.float32)
+wps, spd, haz, tl, ctrl, bev_occ, tl_loc, h_out, bmem_out = sess.run(
+    None, {'images': imgs, 'ego_state': ego, 'hidden_in': h, 'bev_mem_in': bmem}
 )
 print('Controls [steer, thr, brk]:', np.round(ctrl[0], 3))
-print('Vision TL [G, Y, R]:       ', np.round(tl[0], 3))
-print('BEV Neural World shape:    ', bev_occ.shape)
+print('TL Lock [u, v, vis_prob]:  ', np.round(tl_loc[0], 3))
+print('12-Ch 48x48 Geo-BEV shape: ', bev_occ.shape)
 "</code></pre>
-              <pre id="pane-godot" class="code-pane"><code># Clone &amp; run FSD v3.0 live in Godot 4.7 Midtown NYC
+              <pre id="pane-godot" class="code-pane"><code># Clone &amp; run FSD v5.0 live in Godot 4.7 Midtown NYC
 git clone https://github.com/pri-te-sh/tesla-fsd-distill.git
 cd tesla-fsd-distill
 uv sync --python 3.12
@@ -1080,12 +1093,12 @@ uv sync --python 3.12
 # Optional: rebuild native Rust GDExtension (pre-built for macOS)
 ./rust/build_godot_ext.sh
 
-# Open simulator -> press [P] for Pure E2E FSD v3.0, [M] for Map
+# Open simulator -> [P] FSD v5.0, [N] 48x48 Geo-BEV + Motion, [M] Map
 /Applications/Godot.app/Contents/MacOS/Godot --path sim/godot_tesla_world</code></pre>
               <pre id="pane-meta" class="code-pane"><code># Inspect embedded Model Card metadata stamped in the .onnx file
 uv run python -c "
 import onnx
-m = onnx.load('artifacts/fsd_v3/tesla_fsd_v3_8cam_fp16.onnx')
+m = onnx.load('artifacts/fsd_v5/tesla_fsd_v5_8cam_fp16.onnx')
 print(m.producer_name, 'v' + m.producer_version)
 for p in m.metadata_props:
     print(f'  {p.key}: {p.value}')

@@ -14,6 +14,7 @@ class_name TeslaHUD
 const GForceMeterScript = preload("res://scripts/g_force_meter.gd")
 const ManhattanNavMapScript = preload("res://scripts/manhattan_nav_map.gd")
 const NeuralWorldViewScript = preload("res://scripts/neural_world_view.gd")
+const TLReticleOverlayScript = preload("res://scripts/tl_reticle_overlay.gd")
 
 const CAM_LABELS: Dictionary = {
 	"front_main": "FRONT MAIN",
@@ -154,7 +155,7 @@ func _build_ui() -> void:
 	keys_lbl.text = (
 		"W/S or ↑/↓ : Drive / Reverse   |   A/D or ←/→ : Steer   |   Space : Brake\n"
 		+ "M : Nav Map   |   N : Neural World View   |   C : View   |   V : 9-Cams   |   L : Light\n"
-		+ "P : Pure E2E FSD v4   |   E : Expert Driver   |   1/2/3/0 : Nav (L/S/R/Auto)\n"
+		+ "P : Pure E2E FSD v5   |   E : Expert Driver   |   1/2/3/0 : Nav (L/S/R/Auto)\n"
 		+ "B : Report   |   G : Feedback Loop   |   T : Retrain & Relaunch   |   [ / ] : Blinkers"
 	)
 	keys_lbl.add_theme_font_size_override("font_size", 11)
@@ -726,6 +727,11 @@ func _make_cam_tile(cam_name: String, title: String, sz: Vector2) -> Control:
 	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	if car != null:
 		tr.texture = car.get_camera_texture(cam_name)
+	if cam_name == "front_main":
+		var reticle := TLReticleOverlayScript.new()
+		reticle.set_anchors_preset(Control.PRESET_FULL_RECT)
+		reticle.setup(car)
+		tr.add_child(reticle)
 	box.add_child(tr)
 	_cam_rects[cam_name] = tr
 	return box
@@ -955,7 +961,8 @@ func _process(delta: float) -> void:
 			if car.last_decision.has("tl_class"):
 				var tlc: int = int(car.last_decision.get("tl_class", 0))
 				var tlp: float = float(car.last_decision.get("tl_red_prob", 0.0)) if tlc == 2 else (float(car.last_decision.get("tl_yellow_prob", 0.0)) if tlc == 1 else float(car.last_decision.get("tl_green_prob", 1.0)))
-				tl_tag = " | TL:%s %.0f%%" % [["GRN", "YEL", "RED"][clampi(tlc, 0, 2)], tlp * 100.0]
+				var loc_tag: String = ("@" if car.last_tl_vis_prob >= 0.42 else "")
+				tl_tag = " | TL%s:%s %.0f%%" % [loc_tag, ["GRN", "YEL", "RED"][clampi(tlc, 0, 2)], tlp * 100.0]
 			_decision_label.text = "%s (%.1fms) | %s | Lane %.2fm%s\n%s | %s | Haz %.0f%% | Tgt %.0f | St %+.2f Thr %.0f%% Brk %.0f%%" % [
 				str(car.last_decision.get("model", "fsd_v3")),
 				car.last_latency_ms, nav_str, lane_err_m, tl_tag if not tl_tag.is_empty() else (" | " + ped_tag), st_ch, pd_ch, haz, tgt_kmh, c_str, c_thr, c_brk

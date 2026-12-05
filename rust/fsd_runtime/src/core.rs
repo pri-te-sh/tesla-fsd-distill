@@ -26,6 +26,9 @@ pub const GRU_DIM_V3: usize = 384;
 pub const NUM_WAYPOINTS: usize = 8;
 pub const BEV_CHANNELS: usize = 6;
 pub const BEV_GRID_SIZE: usize = 32;
+pub const BEV_V5_CHANNELS: usize = 12;
+pub const BEV_V5_GRID_SIZE: usize = 48;
+pub const BEV_MEM_CHANNELS: usize = 24;
 pub const BEV_BYTES: usize = BEV_CHANNELS * BEV_GRID_SIZE * BEV_GRID_SIZE;
 
 pub const WHEELBASE_M: f32 = 2.89;
@@ -51,7 +54,11 @@ pub struct FsdOutput {
     pub aux_ctrl: [f32; 3],
     pub is_v3_e2e: bool,
     pub is_v4_bev: bool,
-    pub bev_occ: Option<Vec<u8>>, // 6 x 32 x 32 neural-predicted BEV occupancy (0..255), ZERO sim GT!
+    pub is_v5_motion: bool,
+    pub bev_occ: Option<Vec<u8>>, // 6x32x32 (v4) or 12x48x48 (v5) neural BEV + motion (0..255), ZERO sim GT!
+    pub bev_channels: usize,
+    pub bev_size: usize,
+    pub tl_loc: Option<[f32; 3]>, // [u_norm, v_norm, vis_prob] localized traffic signal on front_main!
     pub preprocess_ms: f32,
     pub inference_ms: f32,
     pub total_ms: f32,
@@ -65,12 +72,19 @@ pub struct FsdCore {
     gru_dim: usize,
     is_v3: bool,
     has_bev_occ: bool,
+    has_bev_mem: bool,
+    has_tl_loc: bool,
+    bev_channels: usize,
+    bev_size: usize,
     model_name: String,
     provider_name: String,
     /// Pre-allocated reusable [1, num_cameras, 3, 168, 224] input buffer -> zero heap allocs per tick!
     img_buf: Vec<f32>,
-    /// Stateful [1, gru_dim] GRU hidden memory carried across ticks (256 for v2, 384 for v3).
+    /// Stateful [1, gru_dim] GRU hidden memory carried across ticks (256 for v2, 384 for v3/v4/v5).
     gru_hidden: Vec<f32>,
+    /// Stateful [1, 24, 48, 48] ego-motion-warped BEV spatial memory for FSD v5.0 motion forecasting.
+    bev_mem: Vec<f32>,
+    bev_mem_warped: Vec<f32>,
     /// Pre-computed u8 -> normalized f32 lookup tables per RGB channel (256 entries each).
     lut_r: [f32; 256],
     lut_g: [f32; 256],
@@ -187,6 +201,13 @@ impl FsdCore {
             .unwrap_or(GRU_DIM);
         let is_v3 = ego_dim == EGO_DIM_V3 && gru_dim == GRU_DIM_V3;
         let has_bev_occ = session.outputs().iter().any(|o| o.name() == "bev_occ");
+        let has_bev_mem = session.inputs().iter().any(|i| i.name() == "bev_mem_in");
+        let has_tl_loc = session.outputs().iter().any(|o| o.name() == "tl_loc");
+        let (bev_channels, bev_size) = if has_bev_mem {
+            (BEV_V5_CHANNELS, BEV_V5_GRID_SIZE)
+        } else {
+            (BEV_CHANNELS, BEV_GRID_SIZE)
+        };
 
         let mut lut_r = [0.0f32; 256];
         let mut lut_g = [0.0f32; 256];
@@ -212,10 +233,16 @@ impl FsdCore {
             gru_dim,
             is_v3,
             has_bev_occ,
+            has_bev_mem,
+            has_tl_loc,
+            bev_channels,
+            bev_size,
             model_name,
             provider_name,
             img_buf: vec![0.0f32; num_cameras * CAM_FLOATS],
             gru_hidden: vec![0.0f32; gru_dim],
+            bev_mem: vec![0.0f32; if has_bev_mem { BEV_MEM_CHANNELS * BEV_V5_GRID_SIZE * BEV_V5_GRID_SIZE } else { 0 }],
+            bev_mem_warped: vec![0.0f32; if has_bev_mem { BEV_MEM_CHANNELS * BEV_V5_GRID_SIZE * BEV_V5_GRID_SIZE } else { 0 }],
             lut_r,
             lut_g,
             lut_b,
@@ -231,7 +258,11 @@ impl FsdCore {
     }
 
     pub fn is_v4(&self) -> bool {
-        self.is_v3 && self.has_bev_occ
+        self.is_v3 && self.has_bev_occ && !self.has_bev_mem
+    }
+
+    pub fn is_v5(&self) -> bool {
+        self.is_v3 && self.has_bev_mem
     }
 
     pub fn model_name(&self) -> &str {
@@ -244,6 +275,69 @@ impl FsdCore {
 
     pub fn reset_hidden(&mut self) {
         self.gru_hidden.fill(0.0);
+        self.bev_mem.fill(0.0);
+        self.bev_mem_warped.fill(0.0);
+    }
+
+    /// Zero-allocation ego-motion bilinear warp of 24x48x48 BEV spatial memory from frame t-1 into t (< 0.08 ms).
+    fn warp_bev_mem_in_place(&mut self, speed_mps: f32, yaw_rate_rads: f32, dt_s: f32) {
+        let g = BEV_V5_GRID_SIZE;
+        let plane = g * g;
+        let x_min = -20.0f32;
+        let x_max = 20.0f32;
+        let z_min = -8.0f32;
+        let z_max = 32.0f32;
+        let step_x = (x_max - x_min) / (g as f32);
+        let step_z = (z_max - z_min) / (g as f32);
+
+        let ds = speed_mps * dt_s;
+        let dyaw = yaw_rate_rads * dt_s;
+        let cos_y = dyaw.cos();
+        let sin_y = dyaw.sin();
+
+        self.bev_mem_warped.fill(0.0);
+        for r in 0..g {
+            let gz = z_max - ((r as f32) + 0.5) * step_z;
+            let row_off = r * g;
+            for c in 0..g {
+                let gx = x_min + ((c as f32) + 0.5) * step_x;
+                let x_prev = gx * cos_y - gz * sin_y;
+                let z_prev = gx * sin_y + gz * cos_y + ds;
+
+                let fc = (x_prev - x_min) / step_x - 0.5;
+                let fr = (z_max - z_prev) / step_z - 0.5;
+                if fc < -0.5 || fc > (g as f32) - 0.5 || fr < -0.5 || fr > (g as f32) - 0.5 {
+                    continue;
+                }
+                let c0 = fc.floor() as isize;
+                let r0 = fr.floor() as isize;
+                let wx = fc - (c0 as f32);
+                let wy = fr - (r0 as f32);
+
+                let c0_c = c0.clamp(0, (g as isize) - 1) as usize;
+                let c1_c = (c0 + 1).clamp(0, (g as isize) - 1) as usize;
+                let r0_c = r0.clamp(0, (g as isize) - 1) as usize;
+                let r1_c = (r0 + 1).clamp(0, (g as isize) - 1) as usize;
+
+                let i00 = r0_c * g + c0_c;
+                let i01 = r0_c * g + c1_c;
+                let i10 = r1_c * g + c0_c;
+                let i11 = r1_c * g + c1_c;
+                let w00 = (1.0 - wx) * (1.0 - wy);
+                let w01 = wx * (1.0 - wy);
+                let w10 = (1.0 - wx) * wy;
+                let w11 = wx * wy;
+                let dst_idx = row_off + c;
+
+                for ch in 0..BEV_MEM_CHANNELS {
+                    let base = ch * plane;
+                    self.bev_mem_warped[base + dst_idx] = self.bev_mem[base + i00] * w00
+                        + self.bev_mem[base + i01] * w01
+                        + self.bev_mem[base + i10] * w10
+                        + self.bev_mem[base + i11] * w11;
+                }
+            }
+        }
     }
 
     /// Ultra-fast LUT-based interleaved RGB8/RGBA8 -> planar NCHW ImageNet-normalized f32 writer.
@@ -577,7 +671,11 @@ impl FsdCore {
             aux_ctrl,
             is_v3_e2e: false,
             is_v4_bev: false,
+            is_v5_motion: false,
             bev_occ: None,
+            bev_channels: 0,
+            bev_size: 0,
+            tl_loc: None,
             preprocess_ms,
             inference_ms,
             total_ms,
@@ -624,6 +722,13 @@ impl FsdCore {
         }
         let preprocess_ms = t_all.elapsed().as_secs_f32() * 1000.0;
 
+        if self.has_bev_mem {
+            let speed_mps = (ego_v3[0] * 60.0 / 3.6).max(0.0);
+            let yaw_rate_rads = (ego_v3[2] * 45.0).to_radians();
+            // Live Godot ticks run at 20 Hz (dt = 0.05s)
+            self.warp_bev_mem_in_place(speed_mps, yaw_rate_rads, 0.05);
+        }
+
         let t_inf = Instant::now();
         let img_tensor = TensorRef::from_array_view(
             ([1usize, self.num_cameras, 3, IMG_H, IMG_W], self.img_buf.as_slice()),
@@ -634,14 +739,28 @@ impl FsdCore {
         let h_tensor = TensorRef::from_array_view(([1usize, self.gru_dim], self.gru_hidden.as_slice()))
             .map_err(|e| format!("hidden_in tensor error: {e}"))?;
 
-        let outputs = self
-            .session
-            .run(ort::inputs![
-                "images" => img_tensor,
-                "ego_state" => ego_tensor,
-                "hidden_in" => h_tensor
-            ])
-            .map_err(|e| format!("ort v3 run error: {e}"))?;
+        let outputs = if self.has_bev_mem {
+            let bev_mem_tensor = TensorRef::from_array_view(
+                ([1usize, BEV_MEM_CHANNELS, BEV_V5_GRID_SIZE, BEV_V5_GRID_SIZE], self.bev_mem_warped.as_slice()),
+            )
+            .map_err(|e| format!("bev_mem_in tensor error: {e}"))?;
+            self.session
+                .run(ort::inputs![
+                    "images" => img_tensor,
+                    "ego_state" => ego_tensor,
+                    "hidden_in" => h_tensor,
+                    "bev_mem_in" => bev_mem_tensor
+                ])
+                .map_err(|e| format!("ort v5 run error: {e}"))?
+        } else {
+            self.session
+                .run(ort::inputs![
+                    "images" => img_tensor,
+                    "ego_state" => ego_tensor,
+                    "hidden_in" => h_tensor
+                ])
+                .map_err(|e| format!("ort v3/v4 run error: {e}"))?
+        };
 
         let (_, wps_slice) = outputs["waypoints"]
             .try_extract_tensor::<f32>()
@@ -667,13 +786,47 @@ impl FsdCore {
                 .try_extract_tensor::<f32>()
                 .map_err(|e| format!("extract bev_occ error: {e}"))?;
             let mut bytes = Vec::with_capacity(bev_slice.len());
-            for &p in bev_slice {
-                bytes.push((p.clamp(0.0, 1.0) * 255.0 + 0.5) as u8);
+            if self.has_bev_mem {
+                // v5.0: ch 0..10 occupancy in [0,1] -> 0..255; ch 10..12 velocity in [-1,1] -> 0..255 (128 = 0)
+                let occ_end = 10 * self.bev_size * self.bev_size;
+                for (idx, &v) in bev_slice.iter().enumerate() {
+                    if idx < occ_end {
+                        bytes.push((v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8);
+                    } else {
+                        bytes.push(((v.clamp(-1.0, 1.0) + 1.0) * 127.5 + 0.5) as u8);
+                    }
+                }
+            } else {
+                for &p in bev_slice {
+                    bytes.push((p.clamp(0.0, 1.0) * 255.0 + 0.5) as u8);
+                }
             }
             Some(bytes)
         } else {
             None
         };
+
+        let tl_loc = if self.has_tl_loc {
+            let (_, tl_loc_slice) = outputs["tl_loc"]
+                .try_extract_tensor::<f32>()
+                .map_err(|e| format!("extract tl_loc error: {e}"))?;
+            Some([
+                tl_loc_slice[0].clamp(0.0, 1.0),
+                tl_loc_slice[1].clamp(0.0, 1.0),
+                tl_loc_slice[2].clamp(0.0, 1.0),
+            ])
+        } else {
+            None
+        };
+
+        if self.has_bev_mem {
+            let (_, bm_out_slice) = outputs["bev_mem_out"]
+                .try_extract_tensor::<f32>()
+                .map_err(|e| format!("extract bev_mem_out error: {e}"))?;
+            for (dst, &src) in self.bev_mem.iter_mut().zip(bm_out_slice.iter()) {
+                *dst = src;
+            }
+        }
 
         let mut waypoints = [[0.0f32; 2]; NUM_WAYPOINTS];
         for i in 0..NUM_WAYPOINTS {
@@ -724,7 +877,11 @@ impl FsdCore {
             aux_ctrl: raw_ctrl,
             is_v3_e2e: true,
             is_v4_bev: bev_occ.is_some(),
+            is_v5_motion: self.has_bev_mem,
             bev_occ,
+            bev_channels: self.bev_channels,
+            bev_size: self.bev_size,
+            tl_loc,
             preprocess_ms,
             inference_ms,
             total_ms,

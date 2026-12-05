@@ -106,11 +106,13 @@ var _ap_brake_cmd: float = 0.0
 var _ap_reset_hidden: bool = true
 var _ap_predicted_wps: Array[Vector2] = []
 var _ap_hazard_prob: float = 0.0
-var last_bev_occ: PackedByteArray = PackedByteArray()  # 6 x 32 x 32 neural-predicted BEV occupancy (0..255), ZERO sim GT!
+var last_bev_occ: PackedByteArray = PackedByteArray()  # Neural-predicted BEV occupancy (0..255), ZERO sim GT!
 var last_bev_size: int = 32
 var last_bev_channels: int = 6
 var last_tl_class: int = 0
 var last_tl_probs: Array[float] = [1.0, 0.0, 0.0]
+var last_tl_uv: Vector2 = Vector2(0.5, 0.25)
+var last_tl_vis_prob: float = 0.0
 var neural_world_expanded: bool = false
 var _rust_fsd: Variant = null
 var use_rust_native_fsd: bool = false
@@ -131,6 +133,8 @@ var _cli_collect_v3: bool = false
 var _cli_dagger_v3: bool = false
 var _cli_collect_v4: bool = false
 var _cli_dagger_v4: bool = false
+var _cli_collect_v5: bool = false
+var _cli_dagger_v5: bool = false
 var _cli_twoway_idx: int = 0
 var _cli_last_rotate_frame: int = -1
 var _cli_r2_stuck_t: float = 0.0
@@ -774,7 +778,9 @@ func _setup_rust_fsd_engine() -> void:
 	if engine == null:
 		return
 	var proj_dir: String = ProjectSettings.globalize_path("res://")
-	var model_path: String = proj_dir.path_join("../../artifacts/fsd_v4/tesla_fsd_v4_8cam_fp16.onnx").simplify_path()
+	var model_path: String = proj_dir.path_join("../../artifacts/fsd_v5/tesla_fsd_v5_8cam_fp16.onnx").simplify_path()
+	if not FileAccess.file_exists(model_path):
+		model_path = proj_dir.path_join("../../artifacts/fsd_v4/tesla_fsd_v4_8cam_fp16.onnx").simplify_path()
 	if not FileAccess.file_exists(model_path):
 		model_path = proj_dir.path_join("../../artifacts/fsd_v3/tesla_fsd_v3_8cam_fp16.onnx").simplify_path()
 	if not FileAccess.file_exists(model_path):
@@ -792,9 +798,10 @@ func _setup_rust_fsd_engine() -> void:
 		_rust_fsd = engine
 		use_rust_native_fsd = true
 		var n_cams: int = int(engine.call("get_num_cameras")) if engine.has_method("get_num_cameras") else 4
+		var is_v5: bool = bool(engine.call("is_v5_model")) if engine.has_method("is_v5_model") else false
 		var is_v4: bool = bool(engine.call("is_v4_model")) if engine.has_method("is_v4_model") else false
 		var is_v3: bool = bool(engine.call("is_v3_model")) if engine.has_method("is_v3_model") else false
-		var tag_str: String = "v4.0 NEURAL WORLD VIEW" if is_v4 else ("v3.0 PURE E2E" if is_v3 else "v2")
+		var tag_str: String = "v5.0 GEOMETRIC BEV + MOTION" if is_v5 else ("v4.0 NEURAL WORLD VIEW" if is_v4 else ("v3.0 PURE E2E" if is_v3 else "v2"))
 		print("[TeslaModelY] Native Rust FSD %s GDExtension active (%s, %d-cam) — zero HTTP/JPEG/Python!" % [tag_str, str(engine.call("get_provider_name")), n_cams])
 
 
@@ -917,6 +924,57 @@ func _parse_cli_automation_args() -> void:
 						_pending_dest_node = int(sp_v3["dst_node_id"])
 						_pending_dest_name = str(sp_v3["dst_name"])
 				print("[FSD-v3-COLLECT] Starting clean FSD v3.0 8-cam + 14-dim map + signal collection target=%d -> %s" % [_cli_collect_target, _fsd_v2_dir])
+		elif arg.begins_with("--collect-v5="):
+			_cli_collect_target = int(arg.split("=")[1])
+			if _cli_collect_target > 0:
+				_cli_collect_v5 = true
+				_cli_collect_v4 = true
+				_cli_collect_v3 = true
+				Engine.time_scale = 2.0
+				expert_enabled = true
+				expert.dagger_noise_enabled = true
+				recording_enabled = true
+				autopilot_status = "FSD v5.0 GEO-BEV + MOTION COLLECT"
+				var proj_v5: String = ProjectSettings.globalize_path("res://")
+				_fsd_v2_dir = proj_v5.path_join("../../data/godot_fsd_v5_midtown").simplify_path()
+				DirAccess.make_dir_recursive_absolute(_fsd_v2_dir.path_join("frames"))
+				if world_ref != null and world_ref.get("graph") != null:
+					var g_v5: ManhattanGraph = world_ref.get("graph")
+					var sp_v5: Dictionary = g_v5.get_spawn_transform_for_route("bryant_park", "grand_central")
+					if sp_v5.has("transform"):
+						_pending_teleport_xform = sp_v5["transform"]
+						_pending_custom_teleport = true
+						_post_teleport_skip = 6
+					if sp_v5.has("dst_node_id"):
+						_pending_dest_node = int(sp_v5["dst_node_id"])
+						_pending_dest_name = str(sp_v5["dst_name"])
+				print("[FSD-v5-COLLECT] Starting FSD v5.0 8-cam + BEV velocity/motion + animals + 3D TL localization target=%d -> %s" % [_cli_collect_target, _fsd_v2_dir])
+		elif arg.begins_with("--dagger-v5="):
+			_cli_collect_target = int(arg.split("=")[1])
+			if _cli_collect_target > 0:
+				_cli_dagger_v5 = true
+				_cli_dagger_v4 = true
+				_cli_dagger_v3 = true
+				_cli_dagger_r2 = true
+				Engine.time_scale = 1.5
+				autopilot_enabled = true
+				_ap_reset_hidden = true
+				recording_enabled = true
+				autopilot_status = "FSD v5.0 STUDENT DAGGER"
+				var proj_dv5: String = ProjectSettings.globalize_path("res://")
+				_fsd_v2_dir = proj_dv5.path_join("../../data/godot_fsd_v5_dagger").simplify_path()
+				DirAccess.make_dir_recursive_absolute(_fsd_v2_dir.path_join("frames"))
+				if world_ref != null and world_ref.get("graph") != null:
+					var g_dv5: ManhattanGraph = world_ref.get("graph")
+					var sp_dv5: Dictionary = g_dv5.get_spawn_transform_for_route("bryant_park", "grand_central")
+					if sp_dv5.has("transform"):
+						_pending_teleport_xform = sp_dv5["transform"]
+						_pending_custom_teleport = true
+						_post_teleport_skip = 6
+					if sp_dv5.has("dst_node_id"):
+						_pending_dest_node = int(sp_dv5["dst_node_id"])
+						_pending_dest_name = str(sp_dv5["dst_name"])
+				print("[FSD-v5-DAGGER] Pure Neural v5.0 Student DAgger + Motion target=%d -> %s" % [_cli_collect_target, _fsd_v2_dir])
 		elif arg.begins_with("--collect-v4="):
 			_cli_collect_target = int(arg.split("=")[1])
 			if _cli_collect_target > 0:
@@ -1846,15 +1904,19 @@ func _step_rust_native_fsd() -> void:
 	last_latency_ms = lat_ms
 	if _cli_eval_duration_s > 0.0 and lat_ms > 0.0:
 		_cli_eval_latencies.append(lat_ms)
+	var is_v5_res: bool = bool(res.get("is_v5_motion", false))
 	var is_v4_res: bool = bool(res.get("is_v4_bev", false))
-	autopilot_status = ("FSD v4.0 WORLD (%s)" if is_v4_res else ("FSD v3.0 E2E (%s)" if bool(res.get("is_v3_e2e", false)) else "FSD-RUST (%s)")) % mname
+	autopilot_status = ("FSD v5.0 WORLD+MOT (%s)" if is_v5_res else ("FSD v4.0 WORLD (%s)" if is_v4_res else ("FSD v3.0 E2E (%s)" if bool(res.get("is_v3_e2e", false)) else "FSD-RUST (%s)"))) % mname
 
-	if is_v4_res and res.has("bev_occ"):
+	if (is_v4_res or is_v5_res) and res.has("bev_occ"):
 		var bo: Variant = res.get("bev_occ")
 		if bo is PackedByteArray:
 			last_bev_occ = bo
-			last_bev_size = int(res.get("bev_size", 32))
-			last_bev_channels = int(res.get("bev_channels", 6))
+			last_bev_size = int(res.get("bev_size", 48 if is_v5_res else 32))
+			last_bev_channels = int(res.get("bev_channels", 12 if is_v5_res else 6))
+	if res.has("tl_u") and res.has("tl_v"):
+		last_tl_uv = Vector2(float(res.get("tl_u", 0.5)), float(res.get("tl_v", 0.25)))
+		last_tl_vis_prob = float(res.get("tl_vis_prob", 0.0))
 
 	_ap_predicted_wps.clear()
 	var wps_raw: Variant = res.get("waypoints", [])
@@ -1867,6 +1929,7 @@ func _step_rust_native_fsd() -> void:
 		"model": mname,
 		"is_v3_e2e": bool(res.get("is_v3_e2e", false)),
 		"is_v4_bev": is_v4_res,
+		"is_v5_motion": is_v5_res,
 		"backend": str(res.get("backend", "rust-ort-cpu")),
 		"latency_ms": snappedf(lat_ms, 0.01),
 		"target_speed_kmh": tgt_kmh,
@@ -2027,8 +2090,8 @@ func _record_snapshot() -> void:
 
 
 func _collect_ego_bev_actors() -> Dictionary:
-	## Export ego pose + nearby dynamic actors in exact ego BEV coordinates (dx_right, dz_fwd)
-	## ONLY used during offline dataset collection to build ground-truth BEV training labels!
+	## Export ego pose + nearby dynamic actors (with real velocities!) + exact 3D projected traffic-light UV
+	## ONLY used during offline dataset collection to build ground-truth BEV, motion & TL-localization labels!
 	## NEVER passed to the neural network at inference time!
 	var fwd: Vector3 = global_transform.basis.z
 	fwd.y = 0.0
@@ -2041,6 +2104,7 @@ func _collect_ego_bev_actors() -> Dictionary:
 	var ego_p: Vector3 = global_position
 	var vehicles: Array = []
 	var peds: Array = []
+	var animals: Array = []
 
 	if world_ref != null:
 		if world_ref.has_method("get_traffic_cars"):
@@ -2057,13 +2121,21 @@ func _collect_ego_bev_actors() -> Dictionary:
 					continue
 				var cf: Vector3 = tc.global_transform.basis.z
 				cf.y = 0.0
-				var yaw_rel: float = atan2(cf.dot(right_v), cf.dot(fwd)) if cf.length() > 0.01 else 0.0
+				if cf.length() > 0.01:
+					cf = cf.normalized()
+				var yaw_rel: float = atan2(cf.dot(right_v), cf.dot(fwd))
+				var c_spd: float = float(tc.get("current_speed")) if tc.get("current_speed") != null else 0.0
+				var c_vel: Vector3 = cf * c_spd
+				var hw: float = (float(tc.get("vehicle_width")) * 0.5) if tc.get("vehicle_width") != null else 1.0
+				var hl: float = (float(tc.get("vehicle_length")) * 0.5) if tc.get("vehicle_length") != null else 2.4
 				vehicles.append([
 					snappedf(dx_r, 0.05),
 					snappedf(dz_f, 0.05),
 					snappedf(yaw_rel, 0.02),
-					1.0,
-					2.4,
+					snappedf(hw, 0.05),
+					snappedf(hl, 0.05),
+					snappedf(c_vel.dot(right_v), 0.05),
+					snappedf(c_vel.dot(fwd), 0.05),
 				])
 		if world_ref.has_method("get_pedestrians"):
 			for w in world_ref.get_pedestrians():
@@ -2077,13 +2149,47 @@ func _collect_ego_bev_actors() -> Dictionary:
 				var pz_f: float = dp_p.dot(fwd)
 				if px_r < -21.0 or px_r > 21.0 or pz_f < -9.0 or pz_f > 33.0:
 					continue
-				peds.append([snappedf(px_r, 0.05), snappedf(pz_f, 0.05)])
+				var wvel: Vector3 = w.get("current_velocity") if w.get("current_velocity") != null else Vector3.ZERO
+				var entry := [
+					snappedf(px_r, 0.05),
+					snappedf(pz_f, 0.05),
+					snappedf(wvel.dot(right_v), 0.05),
+					snappedf(wvel.dot(fwd), 0.05),
+				]
+				if bool(w.get("is_animal")):
+					animals.append(entry)
+				else:
+					peds.append(entry)
+
+	# Exact 3D projection of active upcoming traffic-signal head into front_main (224x168) camera!
+	var tl_loc := {"visible": false, "u": 0.5, "v": 0.25, "dx": 0.0, "dz": 0.0, "state": 0}
+	if world_ref != null and world_ref.has_method("get_upcoming_signal_localization") and cam_cameras.has("front_main"):
+		var sig_d: Dictionary = world_ref.call("get_upcoming_signal_localization", ego_p, fwd)
+		if bool(sig_d.get("visible", false)):
+			var swp: Vector3 = sig_d["world_pos"]
+			var fm_cam: Camera3D = cam_cameras["front_main"]
+			if not fm_cam.is_position_behind(swp):
+				var uv_px: Vector2 = fm_cam.unproject_position(swp)
+				var u_n: float = uv_px.x / float(FSD_CAPTURE_SIZE.x)
+				var v_n: float = uv_px.y / float(FSD_CAPTURE_SIZE.y)
+				if u_n >= 0.02 and u_n <= 0.98 and v_n >= 0.02 and v_n <= 0.62:
+					var dp_s: Vector3 = swp - ego_p
+					tl_loc = {
+						"visible": true,
+						"u": snappedf(u_n, 0.002),
+						"v": snappedf(v_n, 0.002),
+						"dx": snappedf(dp_s.dot(right_v), 0.1),
+						"dz": snappedf(dp_s.dot(fwd), 0.1),
+						"state": int(sig_d.get("state", 0)),
+					}
 
 	return {
 		"ego_pos": [snappedf(ego_p.x, 0.02), snappedf(ego_p.z, 0.02)],
 		"ego_yaw": snappedf(ego_yaw, 0.001),
 		"nearby_vehicles": vehicles,
 		"nearby_peds": peds,
+		"nearby_animals": animals,
+		"tl_loc": tl_loc,
 	}
 
 
@@ -2169,7 +2275,7 @@ func _record_fsd_v2_snapshot() -> void:
 	recorded_frames += 1
 	var fid: String = "%s_s%02d_f%05d" % [_rec_run_id, _cli_collect_seq_id, recorded_frames]
 	var cam_rel_paths: Dictionary = {}
-	var rel_root: String = "data/godot_fsd_v4_dagger" if _cli_dagger_v4 else ("data/godot_fsd_v4_midtown" if _cli_collect_v4 else ("data/godot_fsd_v3_dagger" if _cli_dagger_v3 else ("data/godot_fsd_v3_midtown" if _cli_collect_v3 else ("data/godot_fsd_v2_3_twoway" if _cli_collect_twoway else ("data/godot_fsd_v2_3_r2" if _cli_dagger_r2 else "data/godot_fsd_v2_3_midtown")))))
+	var rel_root: String = "data/godot_fsd_v5_dagger" if _cli_dagger_v5 else ("data/godot_fsd_v5_midtown" if _cli_collect_v5 else ("data/godot_fsd_v4_dagger" if _cli_dagger_v4 else ("data/godot_fsd_v4_midtown" if _cli_collect_v4 else ("data/godot_fsd_v3_dagger" if _cli_dagger_v3 else ("data/godot_fsd_v3_midtown" if _cli_collect_v3 else ("data/godot_fsd_v2_3_twoway" if _cli_collect_twoway else ("data/godot_fsd_v2_3_r2" if _cli_dagger_r2 else "data/godot_fsd_v2_3_midtown")))))))
 
 	for cname in FSD_CAMERAS:
 		var vp: SubViewport = cam_viewports[cname]
@@ -2204,6 +2310,8 @@ func _record_fsd_v2_snapshot() -> void:
 		"ego_yaw": bev_gt["ego_yaw"],
 		"nearby_vehicles": bev_gt["nearby_vehicles"],
 		"nearby_peds": bev_gt["nearby_peds"],
+		"nearby_animals": bev_gt["nearby_animals"],
+		"tl_loc": bev_gt["tl_loc"],
 		"waypoints": wps_arr,
 		"target_speed_mps": snappedf(float(_last_expert_info["target_speed_mps"]), 0.01),
 		"hazard": bool(_last_expert_info["hazard"]),
@@ -2368,9 +2476,10 @@ func _step_closed_loop_eval(delta: float) -> void:
 			"model": "expert_teacher_v2" if _cli_eval_is_expert else str(last_decision.get("model", "unknown")),
 		}
 		var proj_dir: String = ProjectSettings.globalize_path("res://")
+		var is_v5_rep: bool = bool(last_decision.get("is_v5_motion", false))
 		var is_v4_rep: bool = bool(last_decision.get("is_v4_bev", false))
 		var is_v3_rep: bool = bool(last_decision.get("is_v3_e2e", false))
-		var out_dir: String = proj_dir.path_join("../../artifacts/fsd_v4" if is_v4_rep else ("../../artifacts/fsd_v3" if is_v3_rep else "../../artifacts/fsd_v2")).simplify_path()
+		var out_dir: String = proj_dir.path_join("../../artifacts/fsd_v5" if is_v5_rep else ("../../artifacts/fsd_v4" if is_v4_rep else ("../../artifacts/fsd_v3" if is_v3_rep else "../../artifacts/fsd_v2"))).simplify_path()
 		DirAccess.make_dir_recursive_absolute(out_dir)
 		var fname: String = "eval_2mile_report.json" if _cli_eval_target_miles > 0.0 else ("expert_teacher_eval.json" if _cli_eval_is_expert else "closed_loop_eval.json")
 		var out_path: String = out_dir.path_join(fname)
@@ -2768,9 +2877,9 @@ func _finish_auto_teacher_rescue(note: String) -> void:
 	_rescue_cooldown_t = 4.0
 	_ap_reset_hidden = true # Flush stale phantom-brake GRU hidden state on handback!
 	var frames_saved: int = _bug_active_frame_idx
-	bug_report_toast_text = "✓ Teacher Rescue #%d done (+%d frames saved) -> Resumed FSD v4.0" % [auto_rescue_count, frames_saved]
+	bug_report_toast_text = "✓ Teacher Rescue #%d done (+%d frames saved) -> Resumed FSD v5.0" % [auto_rescue_count, frames_saved]
 	bug_report_toast_timer = 4.5
-	print("[FSD-AUTO-RESCUE] #%d Complete (%s) | saved %d frames -> Resumed FSD v4.0" % [auto_rescue_count, note, frames_saved])
+	print("[FSD-AUTO-RESCUE] #%d Complete (%s) | saved %d frames -> Resumed FSD v5.0" % [auto_rescue_count, note, frames_saved])
 
 
 func toggle_live_feedback_loop() -> void:

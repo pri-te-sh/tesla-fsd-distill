@@ -45,6 +45,7 @@ var player_car: Node3D = null
 # Pooled NPC entities (fixed O(1) memory, recycled along real Manhattan streets ahead of player!)
 var _traffic_cars: Array[TrafficCar] = []
 var _pedestrians: Array[NPCWalker] = []
+var _signal_heads: Array[Dictionary] = []
 var _animals: Array[NPCWalker] = []
 var _pool_rng := RandomNumberGenerator.new()
 var _pool_timer: float = 0.0
@@ -702,8 +703,17 @@ func _build_signal_gantries() -> void:
 		pole_xfs.append(root_xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 3.15, 0.0)))
 		arm_xfs.append(root_xf * arm_local)
 
+		var head_idx: int = 0
 		for head_pos in [Vector3(-4.2, 5.65, 0.0), Vector3(-0.35, 3.15, 0.0)]:
-			head_xfs.append(root_xf * Transform3D(Basis.IDENTITY, head_pos))
+			var h_world_xf: Transform3D = root_xf * Transform3D(Basis.IDENTITY, head_pos)
+			head_xfs.append(h_world_xf)
+			_signal_heads.append({
+				"pos": h_world_xf.origin,
+				"face_dir": root_xf.basis.z.normalized(),
+				"is_avenue": is_avenue,
+				"is_overhead": head_idx == 0,
+			})
+			head_idx += 1
 			bezel_xfs.append(root_xf * Transform3D(bezel_scale, Vector3(head_pos.x, head_pos.y, 0.17)))
 			var r_xf: Transform3D = root_xf * Transform3D(Basis.IDENTITY, Vector3(head_pos.x, head_pos.y + 0.36, 0.19))
 			var y_xf: Transform3D = root_xf * Transform3D(Basis.IDENTITY, Vector3(head_pos.x, head_pos.y, 0.19))
@@ -964,7 +974,7 @@ func _spawn_npc_pools() -> void:
 		for i in range(graph.edges.size()):
 			nearby_edges.append(i)
 
-	for i in range(22):
+	for i in range(32):
 		var spec: Dictionary = car_specs[i % car_specs.size()]
 		var car: TrafficCar = TrafficCarScript.new()
 		car.name = "NYCPoolCar_%d" % i
@@ -1025,9 +1035,29 @@ func _spawn_npc_pools() -> void:
 		add_child(p)
 		_pedestrians.append(p)
 
+	# 10 Animated NYC Street Animals (sidewalk & crosswalk dogs/foxes, true ~0.72m dog height)
+	for j in range(10):
+		var an: NPCWalker = NPCWalkerScript.new()
+		an.name = "NYCStreetAnimal_%d" % j
+		an.model_path = "res://assets/models/animals/Fox.glb"
+		an.model_scale = _pool_rng.randf_range(0.0082, 0.0102)
+		an.model_yaw_offset_deg = 0.0
+		an.preferred_anim = "Walk"
+		an.walk_speed = _pool_rng.randf_range(1.65, 2.05)
+		an.collider_radius = 0.28
+		an.collider_height = 0.72
+		an.city_roamer = true
+		an.is_animal = true
+		an.world_ref = self
+		an.graph_ref = graph
+		var ab_n: int = mini(near_sigs.size(), 8) if j < 6 else near_sigs.size()
+		an.inter_node_id = near_sigs[(j * 2 + 1) % ab_n]
+		add_child(an)
+		_pedestrians.append(an)
+
 	active_vehicle_count = _traffic_cars.size()
-	active_ped_count = _pedestrians.size()
-	active_animal_count = 0
+	active_ped_count = 24
+	active_animal_count = 10
 
 
 func _get_signal_nodes_near(pos: Vector3, radius: float) -> Array[int]:
@@ -1201,6 +1231,54 @@ func get_upcoming_signal_state(pos: Vector3, dir: Vector3) -> int:
 		elif signal_timer >= 25.0:
 			return 1
 		return 2
+
+
+func get_upcoming_signal_localization(pos: Vector3, dir: Vector3) -> Dictionary:
+	## Exact 3D world position & state of the active upcoming traffic-signal head facing the Tesla!
+	## Used ONLY during offline v5 dataset collection to supervise spatial TL localization (u, v).
+	var empty := {"visible": false, "world_pos": Vector3.ZERO, "state": 0, "dist_m": 99.0}
+	if _signal_heads.is_empty():
+		return empty
+	var d2d := Vector3(dir.x, 0.0, dir.z)
+	if d2d.length() < 0.05:
+		return empty
+	d2d = d2d.normalized()
+	var ave: bool = is_dir_avenue(d2d)
+	var cur_state: int = 0
+	if ave:
+		cur_state = 0 if signal_timer < 11.0 else (1 if signal_timer < 14.0 else 2)
+	else:
+		cur_state = 0 if (signal_timer >= 14.0 and signal_timer < 25.0) else (1 if signal_timer >= 25.0 else 2)
+
+	var best_score: float = 1e9
+	var best_pos: Vector3 = Vector3.ZERO
+	var best_dist: float = 99.0
+	var found: bool = false
+	for sh in _signal_heads:
+		if bool(sh["is_avenue"]) != ave:
+			continue
+		var fdir: Vector3 = sh["face_dir"]
+		# Signal face_dir points TOWARD approaching traffic -> opposite of car travel dir
+		if fdir.dot(-d2d) < 0.72:
+			continue
+		var spos: Vector3 = sh["pos"]
+		var dp: Vector3 = spos - pos
+		var dz: float = dp.x * d2d.x + dp.z * d2d.z
+		if dz < 7.0 or dz > 42.0:
+			continue
+		var lat: float = absf(dp.x * (-d2d.z) + dp.z * d2d.x)
+		if lat > 11.0:
+			continue
+		# Prefer overhead mast-arm heads near road center over side poles
+		var score: float = dz + lat * 1.4 - (4.0 if bool(sh["is_overhead"]) else 0.0)
+		if score < best_score:
+			best_score = score
+			best_pos = spos
+			best_dist = dz
+			found = true
+	if not found:
+		return empty
+	return {"visible": true, "world_pos": best_pos, "state": cur_state, "dist_m": best_dist}
 
 
 func is_running_red_light(pos: Vector3, dir: Vector3) -> bool:
