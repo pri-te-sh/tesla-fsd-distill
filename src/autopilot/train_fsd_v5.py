@@ -548,7 +548,8 @@ def real_v5_batch_loss(
     sim_only = (
         model.bev_lifter, model.bev_enc48, model.bev_down24, model.bev_down12,
         model.bev_up24, model.bev_fuse24, model.bev_up48, model.bev_fuse48,
-        model.bev_mem_proj, model.bev_to_policy, model.tl_crop_conv,
+        model.bev_mem_proj, model.bev_to_policy,
+        model.tl_crop_conv, model.tl_wide_conv,
     )
     for m in sim_only:
         m.eval()

@@ -91,7 +91,7 @@ var _unit_box_mesh: BoxMesh
 var _signal_pole_mesh: CylinderMesh
 var _signal_arm_mesh: CylinderMesh
 var _signal_head_mesh: BoxMesh
-var _signal_bulb_mesh: SphereMesh
+var _signal_bulb_mesh: QuadMesh
 var _sign_post_mesh: CylinderMesh
 var _trunk_mesh: CylinderMesh
 var _leaf_mesh: SphereMesh
@@ -687,6 +687,7 @@ func _build_signal_gantries() -> void:
 	var arm_xfs: Array[Transform3D] = []
 	var head_xfs: Array[Transform3D] = []
 	var bezel_xfs: Array[Transform3D] = []
+	var visor_xfs: Array[Transform3D] = []
 	var ave_r_xfs: Array[Transform3D] = []; var ave_y_xfs: Array[Transform3D] = []; var ave_g_xfs: Array[Transform3D] = []
 	var st_r_xfs: Array[Transform3D] = []; var st_y_xfs: Array[Transform3D] = []; var st_g_xfs: Array[Transform3D] = []
 	var pbox_xfs: Array[Transform3D] = []
@@ -694,7 +695,8 @@ func _build_signal_gantries() -> void:
 	var pst_w_xfs: Array[Transform3D] = []; var pst_d_xfs: Array[Transform3D] = []
 
 	var arm_local := Transform3D(Basis(Vector3.FORWARD, -PI * 0.5), Vector3(-2.6, 5.9, 0.0))
-	var bezel_scale := Basis.IDENTITY.scaled(Vector3(0.38, 1.18, 0.05))
+	var bezel_scale := Basis.IDENTITY.scaled(Vector3(0.44, 1.24, 0.05))
+	var visor_side_scale := Basis.IDENTITY.scaled(Vector3(0.04, 1.24, 0.24))
 	var pbox_scale := Basis.IDENTITY.scaled(Vector3(0.38, 0.40, 0.24))
 	var plens_scale := Basis.IDENTITY.scaled(Vector3(0.13, 0.24, 0.04))
 
@@ -714,10 +716,13 @@ func _build_signal_gantries() -> void:
 				"is_overhead": head_idx == 0,
 			})
 			head_idx += 1
-			bezel_xfs.append(root_xf * Transform3D(bezel_scale, Vector3(head_pos.x, head_pos.y, 0.17)))
-			var r_xf: Transform3D = root_xf * Transform3D(Basis.IDENTITY, Vector3(head_pos.x, head_pos.y + 0.36, 0.19))
-			var y_xf: Transform3D = root_xf * Transform3D(Basis.IDENTITY, Vector3(head_pos.x, head_pos.y, 0.19))
-			var g_xf: Transform3D = root_xf * Transform3D(Basis.IDENTITY, Vector3(head_pos.x, head_pos.y - 0.36, 0.19))
+			bezel_xfs.append(root_xf * Transform3D(bezel_scale, Vector3(head_pos.x, head_pos.y, 0.175)))
+			# Left & right matte-black side visor shields physically block perpendicular 90-deg lens bleed!
+			visor_xfs.append(root_xf * Transform3D(visor_side_scale, Vector3(head_pos.x - 0.22, head_pos.y, 0.28)))
+			visor_xfs.append(root_xf * Transform3D(visor_side_scale, Vector3(head_pos.x + 0.22, head_pos.y, 0.28)))
+			var r_xf: Transform3D = root_xf * Transform3D(Basis.IDENTITY, Vector3(head_pos.x, head_pos.y + 0.37, 0.205))
+			var y_xf: Transform3D = root_xf * Transform3D(Basis.IDENTITY, Vector3(head_pos.x, head_pos.y, 0.205))
+			var g_xf: Transform3D = root_xf * Transform3D(Basis.IDENTITY, Vector3(head_pos.x, head_pos.y - 0.37, 0.205))
 			if is_avenue:
 				ave_r_xfs.append(r_xf); ave_y_xfs.append(y_xf); ave_g_xfs.append(g_xf)
 			else:
@@ -766,6 +771,7 @@ func _build_signal_gantries() -> void:
 	_add_sign_multimesh("Sig_Arms", _signal_arm_mesh, _pole_mat, arm_xfs)
 	_add_sign_multimesh("Sig_Heads", _signal_head_mesh, _nyc_yellow_head_mat, head_xfs)
 	_add_sign_multimesh("Sig_Bezels", _unit_box_mesh, _pole_mat, bezel_xfs)
+	_add_sign_multimesh("Sig_Visors", _unit_box_mesh, _pole_mat, visor_xfs)
 	_add_sign_multimesh("Sig_AveRed", _signal_bulb_mesh, _ave_red_mat, ave_r_xfs)
 	_add_sign_multimesh("Sig_AveYel", _signal_bulb_mesh, _ave_yellow_mat, ave_y_xfs)
 	_add_sign_multimesh("Sig_AveGrn", _signal_bulb_mesh, _ave_green_mat, ave_g_xfs)
@@ -1233,6 +1239,49 @@ func get_upcoming_signal_state(pos: Vector3, dir: Vector3) -> int:
 		return 2
 
 
+func get_intersection_signals_for_training(pos: Vector3, dir: Vector3) -> Dictionary:
+	## Returns BOTH our facing signal heads (overhead + pole-side, sorted best-first) AND all nearby
+	## distractor heads (the other 3 cross-street & opposite poles!) for hard-negative multi-signal training.
+	var empty := {"own_heads": [], "distractor_heads": [], "state": 0}
+	if _signal_heads.is_empty():
+		return empty
+	var d2d := Vector3(dir.x, 0.0, dir.z)
+	if d2d.length() < 0.05:
+		return empty
+	d2d = d2d.normalized()
+	var ave: bool = is_dir_avenue(d2d)
+	var cur_state: int = 0
+	if ave:
+		cur_state = 0 if signal_timer < 11.0 else (1 if signal_timer < 14.0 else 2)
+	else:
+		cur_state = 0 if (signal_timer >= 14.0 and signal_timer < 25.0) else (1 if signal_timer >= 25.0 else 2)
+
+	var own_scored: Array[Dictionary] = []
+	var distractors: Array[Vector3] = []
+	for sh in _signal_heads:
+		var spos: Vector3 = sh["pos"]
+		var dp: Vector3 = spos - pos
+		var dz: float = dp.x * d2d.x + dp.z * d2d.z
+		if dz < 3.5 or dz > 48.0:
+			continue
+		var lat: float = absf(dp.x * (-d2d.z) + dp.z * d2d.x)
+		if lat > 18.0:
+			continue
+		var fdir: Vector3 = sh["face_dir"]
+		var is_ours: bool = (bool(sh["is_avenue"]) == ave) and (fdir.dot(-d2d) >= 0.72) and (lat <= 11.5)
+		if is_ours:
+			var score: float = dz + lat * 1.3 - (3.5 if bool(sh["is_overhead"]) else 0.0)
+			own_scored.append({"pos": spos, "score": score, "dist_m": dz, "is_overhead": bool(sh["is_overhead"])})
+		else:
+			distractors.append(spos)
+
+	own_scored.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["score"]) < float(b["score"]))
+	var own_positions: Array[Vector3] = []
+	for item in own_scored:
+		own_positions.append(item["pos"])
+	return {"own_heads": own_positions, "distractor_heads": distractors, "state": cur_state}
+
+
 func get_upcoming_signal_localization(pos: Vector3, dir: Vector3) -> Dictionary:
 	## Exact 3D world position & state of the active upcoming traffic-signal head facing the Tesla!
 	## Used ONLY during offline v5 dataset collection to supervise spatial TL localization (u, v).
@@ -1318,12 +1367,12 @@ func get_nearby_pedestrian_count(pos: Vector3, radius: float = 55.0) -> int:
 
 
 func _init_shared_assets() -> void:
-	_ave_red_mat = _make_emissive_mat(Color(0.2, 0.02, 0.02), Color(1.0, 0.08, 0.05), 0.0)
-	_ave_yellow_mat = _make_emissive_mat(Color(0.2, 0.16, 0.02), Color(1.0, 0.78, 0.05), 0.0)
-	_ave_green_mat = _make_emissive_mat(Color(0.02, 0.2, 0.06), Color(0.08, 1.0, 0.32), 8.5)
-	_st_red_mat = _make_emissive_mat(Color(0.2, 0.02, 0.02), Color(1.0, 0.08, 0.05), 8.5)
-	_st_yellow_mat = _make_emissive_mat(Color(0.2, 0.16, 0.02), Color(1.0, 0.78, 0.05), 0.0)
-	_st_green_mat = _make_emissive_mat(Color(0.02, 0.2, 0.06), Color(0.08, 1.0, 0.32), 0.0)
+	_ave_red_mat = _make_signal_lens_mat(Color(1.0, 0.03, 0.02), false)
+	_ave_yellow_mat = _make_signal_lens_mat(Color(1.0, 0.76, 0.0), false)
+	_ave_green_mat = _make_signal_lens_mat(Color(0.02, 1.0, 0.24), true)
+	_st_red_mat = _make_signal_lens_mat(Color(1.0, 0.03, 0.02), true)
+	_st_yellow_mat = _make_signal_lens_mat(Color(1.0, 0.76, 0.0), false)
+	_st_green_mat = _make_signal_lens_mat(Color(0.02, 1.0, 0.24), false)
 	_ped_ave_walk_mat = _make_emissive_mat(Color(0.2, 0.22, 0.25), Color(0.95, 0.98, 1.0), 7.0)
 	_ped_ave_dont_mat = _make_emissive_mat(Color(0.2, 0.07, 0.02), Color(1.0, 0.34, 0.06), 0.0)
 	_ped_st_walk_mat = _make_emissive_mat(Color(0.2, 0.22, 0.25), Color(0.95, 0.98, 1.0), 0.0)
@@ -1430,9 +1479,9 @@ func _init_shared_assets() -> void:
 	_signal_pole_mesh.top_radius = 0.12; _signal_pole_mesh.bottom_radius = 0.16; _signal_pole_mesh.height = 6.3; _signal_pole_mesh.radial_segments = 7
 	_signal_arm_mesh = CylinderMesh.new()
 	_signal_arm_mesh.top_radius = 0.08; _signal_arm_mesh.bottom_radius = 0.10; _signal_arm_mesh.height = 5.4; _signal_arm_mesh.radial_segments = 7
-	_signal_head_mesh = BoxMesh.new(); _signal_head_mesh.size = Vector3(0.46, 1.26, 0.32)
-	_signal_bulb_mesh = SphereMesh.new()
-	_signal_bulb_mesh.radius = 0.165; _signal_bulb_mesh.height = 0.33; _signal_bulb_mesh.radial_segments = 8; _signal_bulb_mesh.rings = 4
+	_signal_head_mesh = BoxMesh.new(); _signal_head_mesh.size = Vector3(0.50, 1.34, 0.34)
+	_signal_bulb_mesh = QuadMesh.new()
+	_signal_bulb_mesh.size = Vector2(0.36, 0.36)
 	_sign_post_mesh = CylinderMesh.new()
 	_sign_post_mesh.top_radius = 0.042; _sign_post_mesh.bottom_radius = 0.048; _sign_post_mesh.height = 2.65; _sign_post_mesh.radial_segments = 6
 	_trunk_mesh = CylinderMesh.new()
@@ -1590,12 +1639,19 @@ func _update_traffic_signals() -> void:
 	else:
 		ave_state = 0; st_state = 1
 
-	_ave_red_mat.emission_energy_multiplier = 8.5 if ave_state == 0 else 0.05
-	_ave_yellow_mat.emission_energy_multiplier = 8.5 if ave_state == 1 else 0.05
-	_ave_green_mat.emission_energy_multiplier = 8.5 if ave_state == 2 else 0.05
-	_st_red_mat.emission_energy_multiplier = 8.5 if st_state == 0 else 0.05
-	_st_yellow_mat.emission_energy_multiplier = 8.5 if st_state == 1 else 0.05
-	_st_green_mat.emission_energy_multiplier = 8.5 if st_state == 2 else 0.05
+	# Saturated unshaded lens colors (no ACES white-clipping!): vivid Red/Yellow/Green when lit, charcoal when off!
+	_ave_red_mat.albedo_color = Color(1.0, 0.03, 0.02) if ave_state == 0 else Color(0.06, 0.02, 0.02)
+	_ave_yellow_mat.albedo_color = Color(1.0, 0.76, 0.0) if ave_state == 1 else Color(0.06, 0.05, 0.01)
+	_ave_green_mat.albedo_color = Color(0.02, 1.0, 0.24) if ave_state == 2 else Color(0.01, 0.06, 0.02)
+	_st_red_mat.albedo_color = Color(1.0, 0.03, 0.02) if st_state == 0 else Color(0.06, 0.02, 0.02)
+	_st_yellow_mat.albedo_color = Color(1.0, 0.76, 0.0) if st_state == 1 else Color(0.06, 0.05, 0.01)
+	_st_green_mat.albedo_color = Color(0.02, 1.0, 0.24) if st_state == 2 else Color(0.01, 0.06, 0.02)
+	_ave_red_mat.emission_energy_multiplier = 1.45 if ave_state == 0 else 0.0
+	_ave_yellow_mat.emission_energy_multiplier = 1.45 if ave_state == 1 else 0.0
+	_ave_green_mat.emission_energy_multiplier = 1.45 if ave_state == 2 else 0.0
+	_st_red_mat.emission_energy_multiplier = 1.45 if st_state == 0 else 0.0
+	_st_yellow_mat.emission_energy_multiplier = 1.45 if st_state == 1 else 0.0
+	_st_green_mat.emission_energy_multiplier = 1.45 if st_state == 2 else 0.0
 
 	var ped_ave_walk: bool = can_pedestrian_cross_ns()
 	var ped_st_walk: bool = can_pedestrian_cross_ew()
@@ -1607,6 +1663,16 @@ func _update_traffic_signals() -> void:
 	_ped_ave_dont_mat.emission_energy_multiplier = (7.0 if flash_on else 0.2) if ave_flashing else (0.05 if ped_ave_walk else 7.0)
 	_ped_st_walk_mat.emission_energy_multiplier = 7.0 if ped_st_walk else 0.05
 	_ped_st_dont_mat.emission_energy_multiplier = (7.0 if flash_on else 0.2) if st_flashing else (0.05 if ped_st_walk else 7.0)
+
+
+func _make_signal_lens_mat(lit_col: Color, initially_lit: bool) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = lit_col if initially_lit else Color(0.05, 0.05, 0.06)
+	m.emission_enabled = true
+	m.emission = lit_col
+	m.emission_energy_multiplier = 1.45 if initially_lit else 0.0
+	return m
 
 
 func _make_emissive_mat(base: Color, glow: Color, energy: float) -> StandardMaterial3D:

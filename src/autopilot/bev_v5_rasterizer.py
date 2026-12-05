@@ -58,8 +58,8 @@ BEV_V5_CHANNEL_NAMES: tuple[str, ...] = (
 )
 
 # Upper-horizon traffic-light heatmap resolution (matches 80x224 stride-8 CNN output)
-TL_HM_H = 10
-TL_HM_W = 28
+TL_HM_H = 20
+TL_HM_W = 56
 TL_BAND_Y0 = 8.0 / 168.0
 TL_BAND_Y1 = 88.0 / 168.0
 
@@ -338,24 +338,61 @@ class MidtownBEVv5Rasterizer:
         return out
 
 
-def build_tl_heatmap_gt(tl_loc: dict[str, Any] | None) -> tuple[np.ndarray, float, np.ndarray]:
+TL_WIDE_BAND_Y0 = 0.0 / 168.0
+TL_WIDE_BAND_Y1 = 80.0 / 168.0
+
+
+def build_tl_heatmap_gt(
+    tl_loc: dict[str, Any] | None,
+    band_y0: float = TL_BAND_Y0,
+    band_y1: float = TL_BAND_Y1,
+) -> tuple[np.ndarray, float, np.ndarray]:
     """Build exact 2D Gaussian spatial traffic-light target [1, 10, 28], visible flag, and [u, v]."""
     hm = np.zeros((1, TL_HM_H, TL_HM_W), dtype=np.float32)
+    default_uv = np.array([0.5, 0.5 * (band_y0 + band_y1)], dtype=np.float32)
     if not tl_loc or not bool(tl_loc.get("visible", False)):
-        return hm, 0.0, np.array([0.5, 0.25], dtype=np.float32)
+        return hm, 0.0, default_uv
 
     u = float(tl_loc.get("u", 0.5))
     v = float(tl_loc.get("v", 0.25))
-    if not (0.01 <= u <= 0.99 and TL_BAND_Y0 - 0.03 <= v <= TL_BAND_Y1 + 0.05):
-        return hm, 0.0, np.array([0.5, 0.25], dtype=np.float32)
+    if not (0.01 <= u <= 0.99 and band_y0 - 0.02 <= v <= band_y1 + 0.04):
+        return hm, 0.0, default_uv
 
-    # Map normalized (u, v) into [0, TL_HM_W-1] x [0, TL_HM_H-1] inside the 80x224 band
-    v_rel = max(0.0, min(1.0, (v - TL_BAND_Y0) / (TL_BAND_Y1 - TL_BAND_Y0)))
+    v_rel = max(0.0, min(1.0, (v - band_y0) / (band_y1 - band_y0)))
     cx = u * (TL_HM_W - 1)
     cy = v_rel * (TL_HM_H - 1)
     yy, xx = np.meshgrid(np.arange(TL_HM_H, dtype=np.float32), np.arange(TL_HM_W, dtype=np.float32), indexing="ij")
-    hm[0] = np.exp(-((xx - cx) ** 2 + (yy - cy) ** 2) / (2.0 * 1.35 * 1.35))
+    hm[0] = np.exp(-((xx - cx) ** 2 + (yy - cy) ** 2) / (2.0 * 1.15 * 1.15))
     return hm, 1.0, np.array([u, v], dtype=np.float32)
+
+
+def build_tl_distractor_mask(
+    distractors: list[list[float]] | None,
+    own_uv: np.ndarray | None = None,
+    own_vis: float = 0.0,
+    band_y0: float = TL_BAND_Y0,
+    band_y1: float = TL_BAND_Y1,
+) -> np.ndarray:
+    """Build [1, 10, 28] hard-negative spatial mask over the 3 non-belonging cross-street / opposite signals."""
+    mask = np.zeros((1, TL_HM_H, TL_HM_W), dtype=np.float32)
+    if not distractors:
+        return mask
+    yy, xx = np.meshgrid(np.arange(TL_HM_H, dtype=np.float32), np.arange(TL_HM_W, dtype=np.float32), indexing="ij")
+    for pt in distractors:
+        if len(pt) < 2:
+            continue
+        du, dv = float(pt[0]), float(pt[1])
+        if not (0.01 <= du <= 0.99 and band_y0 <= dv <= band_y1):
+            continue
+        if own_vis > 0.5 and own_uv is not None:
+            if math.hypot((du - float(own_uv[0])) * 224.0, (dv - float(own_uv[1])) * 168.0) < 16.0:
+                continue
+        v_rel = max(0.0, min(1.0, (dv - band_y0) / (band_y1 - band_y0)))
+        cx = du * (TL_HM_W - 1)
+        cy = v_rel * (TL_HM_H - 1)
+        d2 = (xx - cx) ** 2 + (yy - cy) ** 2
+        mask[0] = np.maximum(mask[0], (d2 <= 2.25).astype(np.float32))
+    return mask
 
 
 def render_bev_v5_preview(bev: np.ndarray, size: int = 320) -> Image.Image:

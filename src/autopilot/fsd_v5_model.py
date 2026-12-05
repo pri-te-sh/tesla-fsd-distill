@@ -63,6 +63,8 @@ from autopilot.bev_v5_rasterizer import (
     TL_BAND_Y1,
     TL_HM_H,
     TL_HM_W,
+    TL_WIDE_BAND_Y0,
+    TL_WIDE_BAND_Y1,
 )
 from autopilot.fsd_v2_model import NUM_WAYPOINTS, count_parameters
 from autopilot.fsd_v3_model import (
@@ -250,12 +252,13 @@ def warp_bev_memory(
 
 
 class DepthwiseSepResBlock(nn.Module):
-    """Fast CPU-friendly depthwise-separable residual conv block for 48x48 BEV processing."""
+    """Fast CPU-friendly depthwise-separable residual conv block (supports dilation for wide mast-arm context!)."""
 
-    def __init__(self, channels: int) -> None:
+    def __init__(self, channels: int, dilation: int = 1) -> None:
         super().__init__()
+        pad = dilation
         self.block = nn.Sequential(
-            nn.Conv2d(channels, channels, kernel_size=3, padding=1, groups=channels, bias=False),
+            nn.Conv2d(channels, channels, kernel_size=3, padding=pad, dilation=dilation, groups=channels, bias=False),
             nn.BatchNorm2d(channels),
             nn.SiLU(inplace=True),
             nn.Conv2d(channels, channels, kernel_size=1, bias=False),
@@ -493,20 +496,25 @@ class TeslaFSDv5Model(nn.Module):
             nn.SiLU(inplace=True),
         )
 
-        # 4. Native-Resolution Upper-Horizon Spatial Traffic-Light Localizer & Classifier (80x224 -> 10x28!)
+        # 4. Native-Pixel Stride-1->4 (20x56) Dual-Camera Traffic-Light Localizer & Classifier!
+        #    - First conv runs at NATIVE 80x224 (stride=1) so 2-px stop-line red/yellow/green lenses at 30m
+        #      are read in full RGB BEFORE any spatial downsampling!
+        #    - Dilated resblock (dilation=2) sees the entire mast arm + pole orientation to reject the 3
+        #      cross-street/opposite distractor signals!
         self.tl_crop_conv = nn.Sequential(
-            nn.Conv2d(3, 24, kernel_size=3, stride=2, padding=1, bias=False),     # 40x112
-            nn.BatchNorm2d(24),
+            nn.Conv2d(3, 16, kernel_size=3, stride=1, padding=1, bias=False),     # 80x224 NATIVE RGB!
+            nn.BatchNorm2d(16),
             nn.SiLU(inplace=True),
-            nn.Conv2d(24, 48, kernel_size=3, stride=2, padding=1, bias=False),    # 20x56
+            nn.Conv2d(16, 32, kernel_size=3, stride=2, padding=1, bias=False),    # 40x112
+            nn.BatchNorm2d(32),
+            nn.SiLU(inplace=True),
+            nn.Conv2d(32, 48, kernel_size=3, stride=2, padding=1, bias=False),    # 20x56
             nn.BatchNorm2d(48),
             nn.SiLU(inplace=True),
-            nn.Conv2d(48, 48, kernel_size=3, stride=2, padding=1, bias=False),    # 10x28
-            nn.BatchNorm2d(48),
-            nn.SiLU(inplace=True),
-            DepthwiseSepResBlock(48),
+            DepthwiseSepResBlock(48, dilation=1),
+            DepthwiseSepResBlock(48, dilation=2),
         )
-        self.tl_hm_head = nn.Conv2d(48, 1, kernel_size=1)  # Spatial traffic-light localization heatmap [B, 1, 10, 28]
+        self.tl_hm_head = nn.Conv2d(48, 1, kernel_size=1)  # front_main localization heatmap [B, 1, 20, 56]
         with torch.no_grad():
             self.tl_hm_head.bias.fill_(-3.5)
         self.tl_vis_head = nn.Sequential(
@@ -514,16 +522,64 @@ class TeslaFSDv5Model(nn.Module):
             nn.SiLU(inplace=True),
             nn.Linear(32, 1),
         )
-        # Precomputed normalized (u, v) coordinates of the 10x28 upper-horizon grid on front_main
-        u_1d = torch.linspace(0.5 / TL_HM_W, 1.0 - 0.5 / TL_HM_W, TL_HM_W)
+
+        # Wide-angle companion branch for close stop-line signals (4m..18m when overhead light exits front_main!)
+        self.tl_wide_conv = nn.Sequential(
+            nn.Conv2d(3, 16, kernel_size=3, stride=1, padding=1, bias=False),     # 80x224 NATIVE RGB!
+            nn.BatchNorm2d(16),
+            nn.SiLU(inplace=True),
+            nn.Conv2d(16, 32, kernel_size=3, stride=2, padding=1, bias=False),    # 40x112
+            nn.BatchNorm2d(32),
+            nn.SiLU(inplace=True),
+            nn.Conv2d(32, 48, kernel_size=3, stride=2, padding=1, bias=False),    # 20x56
+            nn.BatchNorm2d(48),
+            nn.SiLU(inplace=True),
+            DepthwiseSepResBlock(48, dilation=1),
+            DepthwiseSepResBlock(48, dilation=2),
+        )
+        self.tl_wide_hm_head = nn.Conv2d(48, 1, kernel_size=1)
+        with torch.no_grad():
+            self.tl_wide_hm_head.bias.fill_(-3.5)
+        self.tl_wide_vis_head = nn.Sequential(
+            nn.Linear(48 + 1, 32),
+            nn.SiLU(inplace=True),
+            nn.Linear(32, 1),
+        )
+        # Fuse dual-camera attended features into 48-d unified signal embedding + pure-vision G/Y/R classifier!
+        self.tl_fuse_proj = nn.Sequential(
+            nn.Linear(48 + 1 + 48 + 1, 48),
+            nn.LayerNorm(48),
+            nn.SiLU(inplace=True),
+        )
+        self.tl_vision_head = nn.Sequential(
+            nn.Linear(48 + 1 + 48 + 1, 96),
+            nn.LayerNorm(96),
+            nn.SiLU(inplace=True),
+            nn.Dropout(dropout * 0.5),
+            nn.Linear(96, NUM_TL_CLASSES),
+        )
+
+        # Precomputed normalized (u, v) grids for 20x56 upper horizons of front_main & front_wide
+        u_1d = torch.linspace(0.5 / TL_HM_W, 1.0 - 0.5 / TL_HM_W, TL_HM_W, dtype=torch.float32)
         v_1d = torch.linspace(
             TL_BAND_Y0 + (TL_BAND_Y1 - TL_BAND_Y0) * 0.5 / TL_HM_H,
             TL_BAND_Y1 - (TL_BAND_Y1 - TL_BAND_Y0) * 0.5 / TL_HM_H,
             TL_HM_H,
+            dtype=torch.float32,
         )
         gv, gu = torch.meshgrid(v_1d, u_1d, indexing="ij")
         self.register_buffer("tl_grid_u", gu.reshape(1, TL_HM_H * TL_HM_W))
         self.register_buffer("tl_grid_v", gv.reshape(1, TL_HM_H * TL_HM_W))
+
+        vw_1d = torch.linspace(
+            TL_WIDE_BAND_Y0 + (TL_WIDE_BAND_Y1 - TL_WIDE_BAND_Y0) * 0.5 / TL_HM_H,
+            TL_WIDE_BAND_Y1 - (TL_WIDE_BAND_Y1 - TL_WIDE_BAND_Y0) * 0.5 / TL_HM_H,
+            TL_HM_H,
+            dtype=torch.float32,
+        )
+        gvw, guw = torch.meshgrid(vw_1d, u_1d, indexing="ij")
+        self.register_buffer("tl_wide_grid_u", guw.reshape(1, TL_HM_H * TL_HM_W))
+        self.register_buffer("tl_wide_grid_v", gvw.reshape(1, TL_HM_H * TL_HM_W))
 
         # 5. Ego Map/IMU MLP + 384-d Temporal GRU
         self.ego_proj = nn.Sequential(
@@ -576,6 +632,61 @@ class TeslaFSDv5Model(nn.Module):
 
     def _append_coord_channels(self, fmap: torch.Tensor) -> torch.Tensor:
         return torch.cat([fmap, self.deep_coords.expand(fmap.shape[0], -1, -1, -1)], dim=1)
+
+    def encode_dual_cam_tl(
+        self,
+        images: torch.Tensor,
+    ) -> tuple[
+        torch.Tensor,  # tl_fused [B, 48]
+        torch.Tensor,  # tl_vision_logits [B, 3]
+        torch.Tensor,  # tl_hm_logits [B, 1, 10, 28] (front_main)
+        torch.Tensor,  # tl_vis_logit [B, 1] (front_main)
+        torch.Tensor,  # tl_loc [B, 3] (front_main [u, v, vis_prob])
+        torch.Tensor,  # tl_wide_hm_logits [B, 1, 10, 28] (front_wide)
+        torch.Tensor,  # tl_wide_vis_logit [B, 1] (front_wide)
+        torch.Tensor,  # tl_wide_loc [B, 3] (front_wide [u, v, vis_prob])
+        torch.Tensor,  # tl_vis_prob [B, 1]
+    ]:
+        """High-Res Stride-4 (20x56) Dual-Camera Spatial Traffic-Light Localizer + Pure-Vision G/Y/R Head."""
+        # 1. Telephoto front_main upper horizon (8..88 -> 20x56, 14..45m signals)
+        tl_m_map = self.tl_crop_conv(images[:, 1, :, 8:88, :])
+        tl_hm_logits = self.tl_hm_head(tl_m_map)
+        tl_hm_flat = tl_hm_logits.flatten(1)
+        tl_attn = torch.softmax(tl_hm_flat * 3.0, dim=-1)
+        tl_m_att = torch.bmm(tl_m_map.flatten(2), tl_attn.unsqueeze(-1)).squeeze(-1)
+        tl_u = (tl_attn * self.tl_grid_u).sum(dim=-1, keepdim=True)
+        tl_v = (tl_attn * self.tl_grid_v).sum(dim=-1, keepdim=True)
+        tl_vis_logit = self.tl_vis_head(torch.cat([tl_m_map.amax(dim=(2, 3)), tl_hm_flat.amax(dim=-1, keepdim=True)], dim=-1))
+        tl_vis_prob = torch.sigmoid(tl_vis_logit)
+        tl_loc = torch.cat([tl_u, tl_v, tl_vis_prob], dim=-1)
+
+        # 2. Wide-angle front_wide upper horizon (0..80 -> 20x56, 4..18m stop-line signals!)
+        tl_w_map = self.tl_wide_conv(images[:, 0, :, 0:80, :])
+        tl_w_hm_logits = self.tl_wide_hm_head(tl_w_map)
+        tl_w_hm_flat = tl_w_hm_logits.flatten(1)
+        tl_w_attn = torch.softmax(tl_w_hm_flat * 3.0, dim=-1)
+        tl_w_att = torch.bmm(tl_w_map.flatten(2), tl_w_attn.unsqueeze(-1)).squeeze(-1)
+        tl_wu = (tl_w_attn * self.tl_wide_grid_u).sum(dim=-1, keepdim=True)
+        tl_wv = (tl_w_attn * self.tl_wide_grid_v).sum(dim=-1, keepdim=True)
+        tl_w_vis_logit = self.tl_wide_vis_head(torch.cat([tl_w_map.amax(dim=(2, 3)), tl_w_hm_flat.amax(dim=-1, keepdim=True)], dim=-1))
+        tl_w_vis_prob = torch.sigmoid(tl_w_vis_logit)
+        tl_w_loc = torch.cat([tl_wu, tl_wv, tl_w_vis_prob], dim=-1)
+
+        # 3. Visibility-gated dual-cam fusion -> pure-vision G/Y/R classifier (zero empty-sky hallucinations!)
+        dual_feat = torch.cat([tl_m_att * tl_vis_prob, tl_vis_prob, tl_w_att * tl_w_vis_prob, tl_w_vis_prob], dim=-1)
+        tl_fused = self.tl_fuse_proj(dual_feat)
+        tl_vision_logits = self.tl_vision_head(dual_feat)
+        return (
+            tl_fused,
+            tl_vision_logits,
+            tl_hm_logits,
+            tl_vis_logit,
+            tl_loc,
+            tl_w_hm_logits,
+            tl_w_vis_logit,
+            tl_w_loc,
+            tl_vis_prob,
+        )
 
     def encode_step_with_aux(
         self,
@@ -632,20 +743,18 @@ class TeslaFSDv5Model(nn.Module):
         vis_max = tokens.amax(dim=1)
         vis_feat = self.vis_proj(torch.cat([vis_att, vis_max], dim=-1))  # [B, 256]
 
-        # 3. Native-Resolution Upper-Horizon Spatial Traffic-Light Localizer + Classifier!
-        tl_band = images[:, 1, :, 8:88, :]                        # [B, 3, 80, 224]
-        tl_map = self.tl_crop_conv(tl_band)                       # [B, 48, 10, 28]
-        tl_hm_logits = self.tl_hm_head(tl_map)                    # [B, 1, 10, 28]
-        tl_hm_flat = tl_hm_logits.flatten(1)                      # [B, 280]
-        # Temperature-sharpened spatial attention (3.0x) so 99%+ mass locks onto the signal bulb instead of background!
-        tl_attn = torch.softmax(tl_hm_flat * 3.0, dim=-1)         # [B, 280]
-        tl_attended = torch.bmm(tl_map.flatten(2), tl_attn.unsqueeze(-1)).squeeze(-1)  # [B, 48]
-        tl_u = (tl_attn * self.tl_grid_u).sum(dim=-1, keepdim=True)
-        tl_v = (tl_attn * self.tl_grid_v).sum(dim=-1, keepdim=True)
-        tl_hm_max = tl_hm_flat.amax(dim=-1, keepdim=True)
-        tl_vis_logit = self.tl_vis_head(torch.cat([tl_map.amax(dim=(2, 3)), tl_hm_max], dim=-1))
-        tl_vis_prob = torch.sigmoid(tl_vis_logit)
-        tl_loc = torch.cat([tl_u, tl_v, tl_vis_prob], dim=-1)     # [B, 3]
+        # 3. Dual-Camera CoordConv Spatial Traffic-Light Localizer + Pure-Vision Classifier!
+        (
+            tl_attended,
+            tl_vision_logits,
+            tl_hm_logits,
+            tl_vis_logit,
+            tl_loc,
+            _tl_w_hm,
+            _tl_w_vis,
+            _tl_w_loc,
+            tl_vis_prob,
+        ) = self.encode_dual_cam_tl(images)
 
         # 4. Ego MLP + 384-d GRUCell
         ego_feat = self.ego_proj(ego_state)                       # [B, 96]
@@ -654,7 +763,8 @@ class TeslaFSDv5Model(nn.Module):
         h_norm = self.gru_norm(h_next)
 
         # 5. Pure End-to-End World- & Motion-Conditioned Heads
-        tl_logits = self.tl_head(torch.cat([tl_attended, tl_vis_prob, h_norm], dim=-1))
+        # Pure-vision dual-cam TL logits dominate; GRU adds a gentle 0.30 temporal-smoothing residual!
+        tl_logits = tl_vision_logits + 0.30 * self.tl_head(torch.cat([tl_attended, tl_vis_prob, h_norm], dim=-1))
         policy_feat = torch.cat([h_norm, bev_ctx, tl_attended, ego_feat], dim=-1)
 
         wps = self.waypoint_head(policy_feat).reshape(b, NUM_WAYPOINTS, 2)

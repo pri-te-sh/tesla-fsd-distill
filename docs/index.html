@@ -737,20 +737,20 @@
 
         <div class="telemetry-strip">
           <div class="stat">
-            <div class="stat-val">8.56 <span>MB</span></div>
-            <div class="stat-lbl">FP16 ONNX · 4.28M Params · 12-Ch 48×48 Geo-BEV</div>
+            <div class="stat-val">8.66 <span>MB</span></div>
+            <div class="stat-lbl">FP16 ONNX · 4.32M Params · 12-Ch 48×48 Geo-BEV</div>
           </div>
           <div class="stat">
-            <div class="stat-val">8.5<span>×</span></div>
-            <div class="stat-lbl">Vehicle BEV IoU Jump (4% → 34%) · 94% Road · 34% White Lanes</div>
+            <div class="stat-val">93.8 <span>%</span></div>
+            <div class="stat-lbl">4-Signal TL Mastery · 8.3 px Lock · 95.7% Distractor Reject</div>
           </div>
           <div class="stat">
-            <div class="stat-val">1.29 <span>m/s</span></div>
-            <div class="stat-lbl">Actor Velocity MAE · +1.5s Future Motion · 17.4 px TL Lock</div>
+            <div class="stat-val">0 <span>Curbs</span></div>
+            <div class="stat-lbl">2.16-Mi Midtown · 42 Red Stops · 1.77 m 2-Way · 88.1% Auto</div>
           </div>
           <div class="stat">
-            <div class="stat-val">11.0 <span>ms</span></div>
-            <div class="stat-lbl">91 FPS ORT CPU · 12.56 ms Live Zero-Copy Rust · 0% Sim GT</div>
+            <div class="stat-val">12.2 <span>ms</span></div>
+            <div class="stat-lbl">Zero-Copy Rust CPU (8 Cams + 48×48 BEV + Dual-Cam TL)</div>
           </div>
         </div>
       </div>
@@ -836,9 +836,9 @@
           </div>
           <div class="arch-card">
             <div class="arch-num">STAGE 03</div>
-            <h3>10×28 TL Spatial Lock-On</h3>
-            <p>Native 80×224 upper-horizon CNN predicts a 10×28 localization heatmap; 3× sharpened soft-argmax extracts exact (u, v) and pools ONLY signal pixels for G/Y/R.</p>
-            <div class="arch-tensor">Heatmap [10,28] → (u, v, vis) + G/Y/R</div>
+            <h3>Dual-Cam 20×56 TL Lock-On</h3>
+            <p>Native stride-1 RGB + dilated mast-arm CNNs on front_main (14–36m) &amp; front_wide (4–18m) with 10× distractor suppression reject the 3 cross/opposite poles (93.8% acc, 8.3 px).</p>
+            <div class="arch-tensor">2×[20,56] → (u, v, vis) + G/Y/R</div>
           </div>
           <div class="arch-card">
             <div class="arch-num">STAGE 04</div>
@@ -914,15 +914,15 @@
                   </tr>
                 </thead>
                 <tbody>
-                  <tr><td>Params / FP16 Size</td><td class="num">3.62M / 6.95M</td><td class="num">5.15M / 9.89M</td><td class="num hi">4.28M / 8.56M</td></tr>
+                  <tr><td>Params / FP16 Size</td><td class="num">3.62M / 6.95M</td><td class="num">5.15M / 9.89M</td><td class="num hi">4.32M / 8.66M</td></tr>
                   <tr><td>BEV Grid &amp; Channels</td><td class="num">—</td><td class="num">6×32×32</td><td class="num hi">12×48×48 + Mot</td></tr>
-                  <tr><td>Road / White Lanes IoU</td><td class="num">—</td><td class="num">90% / 0%</td><td class="num hi">94% / 34%</td></tr>
-                  <tr><td>Veh / Ped / Animal IoU</td><td class="num">—</td><td class="num">4% / 5% / 0%</td><td class="num hi">34% / 13% / 7%</td></tr>
-                  <tr><td>+1.5s Motion / Vel MAE</td><td class="num">—</td><td class="num">—</td><td class="num hi">11% / 1.29 m/s</td></tr>
-                  <tr><td>TL Spatial Lock-On</td><td class="num">—</td><td class="num">—</td><td class="num hi">17.4 px (93.1%)</td></tr>
-                  <tr><td>2.16-mi Autonomy</td><td class="num">86.5%</td><td class="num hi">94.1% (22c)</td><td class="num hi">87.0% (32c+10a)</td></tr>
-                  <tr><td>Clean 90° Turns / WP MAE</td><td class="num">—</td><td class="num">10 turns</td><td class="num hi">18 turns / 0.80m</td></tr>
-                  <tr><td>Zero-Copy Rust CPU</td><td class="num hi">5.95 ms</td><td class="num hi">6.02 ms</td><td class="num hi">11.0 / 12.6 ms</td></tr>
+                  <tr><td>Road / White Lanes / 2-Way</td><td class="num">—</td><td class="num">90% / 0% / 54%</td><td class="num hi">93% / 34% / 26%</td></tr>
+                  <tr><td>Veh / Ped / Animal IoU</td><td class="num">—</td><td class="num">4% / 5% / 0%</td><td class="num hi">26–34% / 15% / 6%</td></tr>
+                  <tr><td>4-Signal TL Mastery</td><td class="num">90.1%</td><td class="num">93.3%</td><td class="num hi">93.8% (92.9% R · 8.3px)</td></tr>
+                  <tr><td>Distractor Rejection (3 Poles)</td><td class="num">—</td><td class="num">—</td><td class="num hi">95.7% (4.3% err)</td></tr>
+                  <tr><td>2.16-mi Auto / Curbs / Peds</td><td class="num">86.5% / 1 / —</td><td class="num hi">94.1% / 1 / —</td><td class="num hi">88.1% / 0 / 1</td></tr>
+                  <tr><td>Red Stops / 2-Way Lane Err</td><td class="num">36 / 1.72 m</td><td class="num">— / 2.25 m</td><td class="num hi">42 / 1.77 m</td></tr>
+                  <tr><td>Zero-Copy Rust CPU</td><td class="num hi">5.95 ms</td><td class="num hi">6.02 ms</td><td class="num hi">11.7 / 12.2 ms</td></tr>
                 </tbody>
               </table>
             </div>
@@ -985,13 +985,13 @@
             <div class="model-row featured">
               <div>
                 <div class="model-title">
-                  <strong>FSD v5.0 Geo-BEV + Motion + TL Lock</strong>
-                  <span class="chip">Latest · 12-Ch 48×48</span>
+                  <strong>FSD v5.1 Geo-BEV + 4-Signal TL Mastery</strong>
+                  <span class="chip">Latest · 93.8% 4-Sig TL</span>
                 </div>
-                <div class="model-meta">8-Cam · 4.28M params · 8.56 MB · 11.0 ms ORT (12.6 ms Rust) · 8.5× Veh IoU</div>
-                <div class="model-desc">3-height calibrated 3D→48×48 BEV lifting + ego-warped spatial memory + white lanes, animals, +1.5s motion vectors &amp; 10×28 TL reticle.</div>
+                <div class="model-meta">8-Cam · 4.32M params · 8.66 MB · 11.7 ms ORT (12.2 ms Rust) · 0 Curb Hits</div>
+                <div class="model-desc">3-height calibrated 3D→48×48 BEV + ego-warped motion memory + Dual-Cam 20×56 4-signal TL lock-on (8.3 px, 95.7% distractor rejection).</div>
               </div>
-              <a class="dl-btn" href="https://github.com/pri-te-sh/tesla-fsd-distill/raw/main/artifacts/fsd_v5/tesla_fsd_v5_8cam_fp16.onnx" download>↓ .onnx (8.56 MB)</a>
+              <a class="dl-btn" href="https://github.com/pri-te-sh/tesla-fsd-distill/raw/main/artifacts/fsd_v5/tesla_fsd_v5_8cam_fp16.onnx" download>↓ .onnx (8.66 MB)</a>
             </div>
 
             <div class="model-row">

@@ -135,6 +135,7 @@ var _cli_collect_v4: bool = false
 var _cli_dagger_v4: bool = false
 var _cli_collect_v5: bool = false
 var _cli_dagger_v5: bool = false
+var _cli_collect_tl_focus: bool = false
 var _cli_twoway_idx: int = 0
 var _cli_last_rotate_frame: int = -1
 var _cli_r2_stuck_t: float = 0.0
@@ -924,6 +925,32 @@ func _parse_cli_automation_args() -> void:
 						_pending_dest_node = int(sp_v3["dst_node_id"])
 						_pending_dest_name = str(sp_v3["dst_name"])
 				print("[FSD-v3-COLLECT] Starting clean FSD v3.0 8-cam + 14-dim map + signal collection target=%d -> %s" % [_cli_collect_target, _fsd_v2_dir])
+		elif arg.begins_with("--collect-tl-focus="):
+			_cli_collect_target = int(arg.split("=")[1])
+			if _cli_collect_target > 0:
+				_cli_collect_tl_focus = true
+				_cli_collect_v5 = true
+				_cli_collect_v4 = true
+				_cli_collect_v3 = true
+				Engine.time_scale = 2.0
+				expert_enabled = true
+				expert.dagger_noise_enabled = true
+				recording_enabled = true
+				autopilot_status = "FSD v5.1 TRAFFIC-LIGHT MASTERY COLLECT"
+				var proj_tl: String = ProjectSettings.globalize_path("res://")
+				_fsd_v2_dir = proj_tl.path_join("../../data/godot_fsd_v5_tl_focus").simplify_path()
+				DirAccess.make_dir_recursive_absolute(_fsd_v2_dir.path_join("frames"))
+				if world_ref != null and world_ref.get("graph") != null:
+					var g_tl: ManhattanGraph = world_ref.get("graph")
+					var sp_tl: Dictionary = g_tl.get_spawn_transform_for_route("rockefeller", "times_square")
+					if sp_tl.has("transform"):
+						_pending_teleport_xform = sp_tl["transform"]
+						_pending_custom_teleport = true
+						_post_teleport_skip = 6
+					if sp_tl.has("dst_node_id"):
+						_pending_dest_node = int(sp_tl["dst_node_id"])
+						_pending_dest_name = str(sp_tl["dst_name"])
+				print("[FSD-TL-COLLECT] Starting dedicated 4-signal Traffic-Light Mastery collection target=%d -> %s" % [_cli_collect_target, _fsd_v2_dir])
 		elif arg.begins_with("--collect-v5="):
 			_cli_collect_target = int(arg.split("=")[1])
 			if _cli_collect_target > 0:
@@ -2161,13 +2188,21 @@ func _collect_ego_bev_actors() -> Dictionary:
 				else:
 					peds.append(entry)
 
-	# Exact 3D projection of active upcoming traffic-signal head into front_main (224x168) camera!
+	# Exact 3D projection of OUR facing traffic signal(s) AND the 3 distractor poles into BOTH front_main & front_wide!
 	var tl_loc := {"visible": false, "u": 0.5, "v": 0.25, "dx": 0.0, "dz": 0.0, "state": 0}
-	if world_ref != null and world_ref.has_method("get_upcoming_signal_localization") and cam_cameras.has("front_main"):
-		var sig_d: Dictionary = world_ref.call("get_upcoming_signal_localization", ego_p, fwd)
-		if bool(sig_d.get("visible", false)):
-			var swp: Vector3 = sig_d["world_pos"]
-			var fm_cam: Camera3D = cam_cameras["front_main"]
+	var tl_loc_wide := {"visible": false, "u": 0.5, "v": 0.25, "dx": 0.0, "dz": 0.0, "state": 0}
+	var tl_dist_main: Array = []
+	var tl_dist_wide: Array = []
+	if world_ref != null and world_ref.has_method("get_intersection_signals_for_training") and cam_cameras.has("front_main") and cam_cameras.has("front_wide"):
+		var sig_all: Dictionary = world_ref.call("get_intersection_signals_for_training", ego_p, fwd)
+		var own_heads: Array = sig_all.get("own_heads", [])
+		var dist_heads: Array = sig_all.get("distractor_heads", [])
+		var sig_st: int = int(sig_all.get("state", 0))
+		var fm_cam: Camera3D = cam_cameras["front_main"]
+		var fw_cam: Camera3D = cam_cameras["front_wide"]
+
+		# Pick highest-priority OUR facing head that lands cleanly inside front_main (overhead first, pole-side when close!)
+		for swp in own_heads:
 			if not fm_cam.is_position_behind(swp):
 				var uv_px: Vector2 = fm_cam.unproject_position(swp)
 				var u_n: float = uv_px.x / float(FSD_CAPTURE_SIZE.x)
@@ -2180,8 +2215,42 @@ func _collect_ego_bev_actors() -> Dictionary:
 						"v": snappedf(v_n, 0.002),
 						"dx": snappedf(dp_s.dot(right_v), 0.1),
 						"dz": snappedf(dp_s.dot(fwd), 0.1),
-						"state": int(sig_d.get("state", 0)),
+						"state": sig_st,
 					}
+					break
+
+		# Also project OUR facing head into front_wide (catches close stop-line signals at 4..14m when above front_main!)
+		for swp in own_heads:
+			if not fw_cam.is_position_behind(swp):
+				var uv_w: Vector2 = fw_cam.unproject_position(swp)
+				var uw_n: float = uv_w.x / float(FSD_CAPTURE_SIZE.x)
+				var vw_n: float = uv_w.y / float(FSD_CAPTURE_SIZE.y)
+				if uw_n >= 0.02 and uw_n <= 0.98 and vw_n >= 0.01 and vw_n <= 0.56:
+					var dp_w: Vector3 = swp - ego_p
+					tl_loc_wide = {
+						"visible": true,
+						"u": snappedf(uw_n, 0.002),
+						"v": snappedf(vw_n, 0.002),
+						"dx": snappedf(dp_w.dot(right_v), 0.1),
+						"dz": snappedf(dp_w.dot(fwd), 0.1),
+						"state": sig_st,
+					}
+					break
+
+		# Project all 3 OTHER intersection poles (cross-street + opposite) as explicit hard-negative distractors!
+		for dwp in dist_heads:
+			if not fm_cam.is_position_behind(dwp):
+				var uv_dm: Vector2 = fm_cam.unproject_position(dwp)
+				var udm: float = uv_dm.x / float(FSD_CAPTURE_SIZE.x)
+				var vdm: float = uv_dm.y / float(FSD_CAPTURE_SIZE.y)
+				if udm >= 0.01 and udm <= 0.99 and vdm >= 0.01 and vdm <= 0.62:
+					tl_dist_main.append([snappedf(udm, 0.003), snappedf(vdm, 0.003)])
+			if not fw_cam.is_position_behind(dwp):
+				var uv_dw: Vector2 = fw_cam.unproject_position(dwp)
+				var udw: float = uv_dw.x / float(FSD_CAPTURE_SIZE.x)
+				var vdw: float = uv_dw.y / float(FSD_CAPTURE_SIZE.y)
+				if udw >= 0.01 and udw <= 0.99 and vdw >= 0.01 and vdw <= 0.56:
+					tl_dist_wide.append([snappedf(udw, 0.003), snappedf(vdw, 0.003)])
 
 	return {
 		"ego_pos": [snappedf(ego_p.x, 0.02), snappedf(ego_p.z, 0.02)],
@@ -2190,6 +2259,9 @@ func _collect_ego_bev_actors() -> Dictionary:
 		"nearby_peds": peds,
 		"nearby_animals": animals,
 		"tl_loc": tl_loc,
+		"tl_loc_wide": tl_loc_wide,
+		"tl_distractors_main": tl_dist_main,
+		"tl_distractors_wide": tl_dist_wide,
 	}
 
 
@@ -2237,11 +2309,14 @@ func _record_fsd_v2_snapshot() -> void:
 		_consecutive_stopped_recorded = 0
 
 	# Cycle lighting presets & Midtown routes so vision masters ALL two-way, one-way, 90-deg turns, signals & Grab3D!
-	var light_every: int = 250 if _cli_collect_v3 else (200 if (_cli_dagger_r2 or _cli_collect_twoway) else 400)
+	var light_every: int = 160 if _cli_collect_tl_focus else (250 if _cli_collect_v3 else (200 if (_cli_dagger_r2 or _cli_collect_twoway) else 400))
 	if world_ref != null and recorded_frames > 0 and (recorded_frames % light_every) == 0 and recorded_frames != _cli_last_rotate_frame:
 		_cli_last_rotate_frame = recorded_frames
 		var next_l: int = (int(world_ref.get("lighting_preset_index")) + 1) % 3
 		world_ref.call("apply_lighting_preset", next_l)
+		if _cli_collect_tl_focus:
+			# Diversify signal phase on each route rotation so Green, Yellow, Red, and Red->Green stops are richly balanced!
+			world_ref.set("signal_timer", fmod(float(_cli_collect_seq_id) * 6.5 + 10.0, 28.0))
 		_cli_collect_seq_id += 1
 		if (_cli_collect_twoway or _cli_collect_v3 or _cli_dagger_v3) and world_ref.get("graph") != null:
 			var g_tw: ManhattanGraph = world_ref.get("graph")
@@ -2275,7 +2350,7 @@ func _record_fsd_v2_snapshot() -> void:
 	recorded_frames += 1
 	var fid: String = "%s_s%02d_f%05d" % [_rec_run_id, _cli_collect_seq_id, recorded_frames]
 	var cam_rel_paths: Dictionary = {}
-	var rel_root: String = "data/godot_fsd_v5_dagger" if _cli_dagger_v5 else ("data/godot_fsd_v5_midtown" if _cli_collect_v5 else ("data/godot_fsd_v4_dagger" if _cli_dagger_v4 else ("data/godot_fsd_v4_midtown" if _cli_collect_v4 else ("data/godot_fsd_v3_dagger" if _cli_dagger_v3 else ("data/godot_fsd_v3_midtown" if _cli_collect_v3 else ("data/godot_fsd_v2_3_twoway" if _cli_collect_twoway else ("data/godot_fsd_v2_3_r2" if _cli_dagger_r2 else "data/godot_fsd_v2_3_midtown")))))))
+	var rel_root: String = "data/godot_fsd_v5_tl_focus" if _cli_collect_tl_focus else ("data/godot_fsd_v5_dagger" if _cli_dagger_v5 else ("data/godot_fsd_v5_midtown" if _cli_collect_v5 else ("data/godot_fsd_v4_dagger" if _cli_dagger_v4 else ("data/godot_fsd_v4_midtown" if _cli_collect_v4 else ("data/godot_fsd_v3_dagger" if _cli_dagger_v3 else ("data/godot_fsd_v3_midtown" if _cli_collect_v3 else ("data/godot_fsd_v2_3_twoway" if _cli_collect_twoway else ("data/godot_fsd_v2_3_r2" if _cli_dagger_r2 else "data/godot_fsd_v2_3_midtown"))))))))
 
 	for cname in FSD_CAMERAS:
 		var vp: SubViewport = cam_viewports[cname]
@@ -2312,6 +2387,9 @@ func _record_fsd_v2_snapshot() -> void:
 		"nearby_peds": bev_gt["nearby_peds"],
 		"nearby_animals": bev_gt["nearby_animals"],
 		"tl_loc": bev_gt["tl_loc"],
+		"tl_loc_wide": bev_gt["tl_loc_wide"],
+		"tl_distractors_main": bev_gt["tl_distractors_main"],
+		"tl_distractors_wide": bev_gt["tl_distractors_wide"],
 		"waypoints": wps_arr,
 		"target_speed_mps": snappedf(float(_last_expert_info["target_speed_mps"]), 0.01),
 		"hazard": bool(_last_expert_info["hazard"]),

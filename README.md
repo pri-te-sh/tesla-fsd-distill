@@ -83,15 +83,15 @@ FSD v5.0 (`src/autopilot/fsd_v5_model.py`, `src/autopilot/bev_v5_rasterizer.py`,
 
 | Metric | FSD v3.0 *(Pure E2E)* | FSD v4.0 *(1D-Decoded BEV)* | **FSD v5.0 *(3D Geo-BEV + Motion + TL Lock)*** | Breakthrough |
 | :--- | :---: | :---: | :---: | :--- |
-| **Params / FP16 ONNX Size** | `3.62M` / `6.95 MB` | `5.15M` / `9.89 MB` | **`4.28M` / `8.56 MB`** | Smaller than v4.0 with 2× channels |
+| **Params / FP16 ONNX Size** | `3.62M` / `6.95 MB` | `5.15M` / `9.89 MB` | **`4.32M` / `8.66 MB`** | Smaller than v4.0 with 2× channels + Dual-Cam TL |
 | **BEV Grid & Channels** | None | `6 × 32 × 32` (`1.25 m/cell`) | **`12 × 48 × 48` (`0.83 m/cell` + `+1.5s` Motion)** | Calibrated 3-height 3D lifting |
-| **Road / White Lanes / Double-Yellow IoU** | — | `78–90%` / `0%` / `54%` | **`94%` / `34%` / `21%`** | Crisp dashed white lanes unlocked |
-| **Vehicle / Pedestrian / Animal BEV IoU** | — | `4%` / `5%` / `0%` | **`34%` / `13%` / `4–7%`** | **8.5× Vehicles · 2.6× Peds · Animals** |
-| **Motion Forecasting (`+1.5s` / Vel MAE)** | None | None | **`11%` fVeh · `10%` fPed · `1.29 m/s` MAE** | Live predicted motion vectors |
-| **Spatial Traffic-Light Lock-On** | None | None | **`17.4 px` mean (`~5–6 px` overhead) · `93.1%` acc** | Live `FRONT MAIN` reticle |
-| **Waypoint MAE / Physical Hazard Acc** | — | — | **`0.801 m` WP MAE · `97.6%` Hazard Acc** | Best WP accuracy in project |
-| **2.16-mi Autonomy / Clean 90° Turns** | `86.5%` / — *(22 cars)* | **`94.1%`** / `10` *(22 cars)* | **`87.0%` / `18` turns** *(32 cars + 10 animals)* | **+80% clean 90° turns**, denser city |
-| **Zero-Copy Rust CPU Latency** | `5.95 ms` (`168 FPS`) | `6.02 ms` (`166 FPS`) | **`11.02 ms` ORT / `12.56 ms` live Rust** | Real-time 3D Geo-BEV + Motion on CPU |
+| **Road / White Lanes / Double-Yellow IoU** | — | `90%` / `0%` / `54%` | **`93%` / `34%` / `26%`** | Crisp dashed white lanes unlocked |
+| **Vehicle / Pedestrian / Animal BEV IoU** | — | `4%` / `5%` / `0%` | **`26–34%` / `15%` / `6%`** | **Up to 8.5× Veh · 3× Peds · Animals** |
+| **Motion Forecasting (`+1.5s` / Vel MAE)** | None | None | **`9–11%` fVeh · `13%` fPed · `1.36 m/s` MAE** | Live predicted motion vectors |
+| **4-Signal Spatial TL Mastery** | `90.1%` *(no loc)* | `93.3%` *(no loc)* | **`93.8%` (`92.9%` Red) · `8.3 px` Lock · `4.3%` DistErr** | Dual-Cam `20×56` + 10× distractor suppression |
+| **2.16-mi Autonomy / Curb / Ped / Red Stops** | `86.5%` / `1` / — / `36` | **`94.1%`** / `1` / — / — | **`88.1%` / `0` curbs / `1` ped / `42` red stops** | **Zero curb hits, −80% ped hits, +31% red stops** |
+| **Two-Way Lane Err / Clean 90° Turns** | `1.72 m` / — | `2.25 m` / `10` | **`1.77 m` (−48% vs v5.0) / `14` turns** | Smooth multi-turn Midtown navigation |
+| **Zero-Copy Rust CPU Latency** | `5.95 ms` (`168 FPS`) | `6.02 ms` (`166 FPS`) | **`11.69 ms` ORT / `12.22 ms` live Rust** | Real-time 3D Geo-BEV + Motion + Dual-Cam TL |
 
 *Honest scientific tradeoff:* FSD v5.0 achieves a massive perception and forecasting leap (**8.5×** vehicle IoU, **2.6×** pedestrian IoU, crisp white lane lines, street animals, `+1.5s` motion forecasting, and pixel-level traffic-light lock-on) inside an `8.56 MB` CPU model. Under the denser 32-vehicle + 10-animal Midtown stress test, its `4.28M`-param shared backbone achieved `87.0%` autonomous miles (`18` clean 90° turns, `32` red stops) compared to v4.0's `94.1%` in 22-car traffic and v3.0's `0.88 m` single-lane centering. All versions (v5.0, v4.0, v3.0, v2.3–v2.0) are shipped in [MODEL_CARD.md](MODEL_CARD.md) and our [live project page](https://pri-te-sh.github.io/tesla-fsd-distill/).
 
