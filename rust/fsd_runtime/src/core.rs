@@ -24,6 +24,9 @@ pub const EGO_DIM_V3: usize = 14;
 pub const GRU_DIM: usize = 256;
 pub const GRU_DIM_V3: usize = 384;
 pub const NUM_WAYPOINTS: usize = 8;
+pub const BEV_CHANNELS: usize = 6;
+pub const BEV_GRID_SIZE: usize = 32;
+pub const BEV_BYTES: usize = BEV_CHANNELS * BEV_GRID_SIZE * BEV_GRID_SIZE;
 
 pub const WHEELBASE_M: f32 = 2.89;
 pub const MAX_STEER_RAD: f32 = 0.48;
@@ -47,6 +50,8 @@ pub struct FsdOutput {
     pub tl_class: i32,      // 0=Green/Clear, 1=Yellow, 2=Red
     pub aux_ctrl: [f32; 3],
     pub is_v3_e2e: bool,
+    pub is_v4_bev: bool,
+    pub bev_occ: Option<Vec<u8>>, // 6 x 32 x 32 neural-predicted BEV occupancy (0..255), ZERO sim GT!
     pub preprocess_ms: f32,
     pub inference_ms: f32,
     pub total_ms: f32,
@@ -59,6 +64,7 @@ pub struct FsdCore {
     ego_dim: usize,
     gru_dim: usize,
     is_v3: bool,
+    has_bev_occ: bool,
     model_name: String,
     provider_name: String,
     /// Pre-allocated reusable [1, num_cameras, 3, 168, 224] input buffer -> zero heap allocs per tick!
@@ -180,6 +186,7 @@ impl FsdCore {
             .map(|d| d as usize)
             .unwrap_or(GRU_DIM);
         let is_v3 = ego_dim == EGO_DIM_V3 && gru_dim == GRU_DIM_V3;
+        let has_bev_occ = session.outputs().iter().any(|o| o.name() == "bev_occ");
 
         let mut lut_r = [0.0f32; 256];
         let mut lut_g = [0.0f32; 256];
@@ -204,6 +211,7 @@ impl FsdCore {
             ego_dim,
             gru_dim,
             is_v3,
+            has_bev_occ,
             model_name,
             provider_name,
             img_buf: vec![0.0f32; num_cameras * CAM_FLOATS],
@@ -220,6 +228,10 @@ impl FsdCore {
 
     pub fn is_v3(&self) -> bool {
         self.is_v3
+    }
+
+    pub fn is_v4(&self) -> bool {
+        self.is_v3 && self.has_bev_occ
     }
 
     pub fn model_name(&self) -> &str {
@@ -564,6 +576,8 @@ impl FsdCore {
             tl_class: 0,
             aux_ctrl,
             is_v3_e2e: false,
+            is_v4_bev: false,
+            bev_occ: None,
             preprocess_ms,
             inference_ms,
             total_ms,
@@ -648,6 +662,19 @@ impl FsdCore {
             .try_extract_tensor::<f32>()
             .map_err(|e| format!("extract hidden_out error: {e}"))?;
 
+        let bev_occ = if self.has_bev_occ {
+            let (_, bev_slice) = outputs["bev_occ"]
+                .try_extract_tensor::<f32>()
+                .map_err(|e| format!("extract bev_occ error: {e}"))?;
+            let mut bytes = Vec::with_capacity(bev_slice.len());
+            for &p in bev_slice {
+                bytes.push((p.clamp(0.0, 1.0) * 255.0 + 0.5) as u8);
+            }
+            Some(bytes)
+        } else {
+            None
+        };
+
         let mut waypoints = [[0.0f32; 2]; NUM_WAYPOINTS];
         for i in 0..NUM_WAYPOINTS {
             waypoints[i] = [wps_slice[i * 2], wps_slice[i * 2 + 1]];
@@ -696,6 +723,8 @@ impl FsdCore {
             tl_class,
             aux_ctrl: raw_ctrl,
             is_v3_e2e: true,
+            is_v4_bev: bev_occ.is_some(),
+            bev_occ,
             preprocess_ms,
             inference_ms,
             total_ms,

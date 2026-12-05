@@ -3,17 +3,17 @@
 </p>
 
 <h3 align="center">
-  Building a 6.95 MB, 168 FPS CPU Pure End-to-End Neural Driving Engine (FSD v3.0) — From Multi-City VLM Decision Distillation to Zero-Rule 8-Camera Spatial-Attention Autonomy in a 3D Godot 4.7 NYC Simulator
+  Building a 9.89 MB, 166 FPS CPU End-to-End Neural Driving &amp; Live BEV World-Reconstruction Engine (FSD v4.0) — From Multi-City VLM Distillation to a Live Team-Blue Tesla-Style Neural World View in Godot 4.7 NYC
 </h3>
 
 <p align="center">
   <a href="https://pri-te-sh.github.io/tesla-fsd-distill/"><img src="https://img.shields.io/badge/Project_Page-Live_Team_Blue_Showcase-22B8F5?logo=githubpages&logoColor=white" alt="Live Project Page" /></a>
-  <a href="MODEL_CARD.md"><img src="https://img.shields.io/badge/Model_Card-FSD_v3.0_Download-0EA5E9" alt="FSD v3.0 Model Card & Download" /></a>
-  <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-GDExtension_(5.95ms_Zero--Copy)-DE3F24?logo=rust&logoColor=white" alt="Rust GDExtension 5.95ms Zero-Copy" /></a>
+  <a href="MODEL_CARD.md"><img src="https://img.shields.io/badge/Model_Card-FSD_v4.0_Download-0EA5E9" alt="FSD v4.0 Model Card & Download" /></a>
+  <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-GDExtension_(6.02ms_Zero--Copy)-DE3F24?logo=rust&logoColor=white" alt="Rust GDExtension 6.02ms Zero-Copy" /></a>
   <a href="https://pytorch.org/"><img src="https://img.shields.io/badge/PyTorch-2.5+-EE4C2C?logo=pytorch&logoColor=white" alt="PyTorch" /></a>
-  <a href="https://onnxruntime.ai/"><img src="https://img.shields.io/badge/ONNX_Runtime-CPU_168--283_FPS-005CED?logo=onnx&logoColor=white" alt="ONNX Runtime CPU" /></a>
+  <a href="https://onnxruntime.ai/"><img src="https://img.shields.io/badge/ONNX_Runtime-CPU_166--283_FPS-005CED?logo=onnx&logoColor=white" alt="ONNX Runtime CPU" /></a>
   <a href="https://godotengine.org/"><img src="https://img.shields.io/badge/Godot-4.7_Simulator-478CBF?logo=godotengine&logoColor=white" alt="Godot 4.7" /></a>
-  <a href="#fsd-v30-pure-end-to-end-spatial-attention-neural-engine"><img src="https://img.shields.io/badge/FSD_v3.0_Pure_E2E-6.95_MB_(3.62M_params)-10B981" alt="6.95 MB FSD v3.0 FP16 ONNX" /></a>
+  <a href="#fsd-v40-neural-world-view-live-bev-reconstruction--pure-end-to-end-autonomy"><img src="https://img.shields.io/badge/FSD_v4.0_Neural_World_View-9.89_MB_(5.15M_params)-22B8F5" alt="9.89 MB FSD v4.0 FP16 ONNX" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT_(Code)_%2F_CC--BY--NC--SA--4.0_(Weights)-6366F1" alt="License" /></a>
 </p>
 
@@ -22,32 +22,32 @@
 
 ---
 
-<h2 align="center">Live Closed-Loop FSD v3.0 Pure End-to-End Neural Demo (6.95 MB · 168 FPS Rust CPU in Godot 4.7 NYC)</h2>
+<h2 align="center">Live Closed-Loop FSD v4.0 "Neural World View" Demo (9.89 MB · 166 FPS Rust CPU · 0% Sim GT)</h2>
 
 <p align="center">
-  <img src="docs/assets/fsd_v3_autopilot_demo.gif" alt="Live closed-loop Tesla FSD v3.0 Pure End-to-End Neural driving Model Y Juniper in Godot 4.7 NYC Midtown Manhattan with zero rule-based overrides, 9-camera HW4 wall, 6-DOF IMU HUD, Grab3D pedestrians, and vision-only red-light stop" width="100%" />
+  <img src="docs/assets/fsd_v4_autopilot_demo.gif" alt="Live closed-loop Tesla FSD v4.0 Neural World View driving Model Y Juniper in Godot 4.7 NYC Midtown Manhattan with live 6-channel BEV Neural World View panel (0% sim GT), 9-camera HW4 wall, vision-only red-light stop, and autonomous green-light launch" width="100%" />
 </p>
 <p align="center">
-  <em>Closed-loop <strong>FSD v3.0 Pure End-to-End Neural</strong> running <code>tesla_fsd_v3_8cam_fp16.onnx</code> via our zero-copy in-process <strong>Rust GDExtension</strong> (<strong>5.83 ms</strong> / <strong>171 FPS</strong> CPU, <strong>100% autonomy, 0.22 m mean lane error, 0 collisions, ZERO rule-based overrides or oracle signal flags</strong>) inside our real NYC Open Data Midtown Manhattan GIS world (2,832 buildings, 2,195 Grab3D props, 24 rigged pedestrians): cruising at 40 km/h, yielding smoothly as an MTA NYC bus &amp; pedestrians cross 6th Ave &amp; W 49th St, and braking cleanly to a stop at the crosswalk solely from camera-detected <code>TL:RED 82–87%</code>.</em>
+  <em>Closed-loop <strong>FSD v4.0 ("Neural World View")</strong> running <code>tesla_fsd_v4_8cam_fp16.onnx</code> via our zero-copy in-process <strong>Rust GDExtension</strong> (<strong>6.12 ms</strong> / <strong>163 FPS</strong> CPU, <strong>100% autonomy, 0 collisions, ZERO rule-based overrides or simulator ground truth</strong>): watch the lower-left <strong>Team-Blue Neural World View panel</strong> reconstruct live <code>40m × 40m</code> intersections, crosswalks, curbs, double-yellow lines, and pedestrians strictly from 8 raw camera feeds as the car cruises at 41 km/h, brakes smoothly for <code>TL:RED 97%</code>, and launches autonomously when the light turns green!</em>
 </p>
 
 <p align="center">
-  <img src="docs/assets/sim_fsd_v3_cruise.jpg" alt="FSD v3.0 cruising dead-center at 40 km/h in Midtown Manhattan with 0.20 m lane error, TL:GRN 87%, and 5.2 ms Rust CPU inference" width="49%" />
-  <img src="docs/assets/sim_fsd_v3_redlight.jpg" alt="FSD v3.0 stopped smoothly at Midtown crosswalk on solid red with camera-only TL:RED 82%, Brake 62%, and Jerk 0.5 m/s³ SMOOTH" width="49%" />
+  <img src="docs/assets/sim_fsd_v4_cruise.jpg" alt="FSD v4.0 cruising dead-center at 41 km/h in Midtown Manhattan with 0.10 m lane error, live Team-Blue Neural World View showing corridor and green signal (TL:GRN 86%)" width="49%" />
+  <img src="docs/assets/sim_fsd_v4_worldview_redstop.jpg" alt="FSD v4.0 stopped at Midtown crosswalk on solid red with live Neural World View reconstructing the 4-way intersection, crosswalk, 6 corner pedestrians, and TL:RED 97% purely from 8 cameras" width="49%" />
 </p>
 <p align="center">
-  <em>Left: Dead-center Midtown cruise on W 49th St near Rockefeller Center at <code>40 km/h</code> (<code>5.2 ms</code>, <code>Lane 0.20 m</code>, <code>TL:GRN 87%</code>, <code>Haz 0%</code>, <code>Jerk 0.4 m/s³ — SMOOTH</code>). Right: Pure camera-vision red-light crosswalk stop at 6th Ave &amp; W 49th St as Grab3D pedestrians cross (<code>6.0 ms</code>, <code>Lane 0.30 m</code>, <code>TL:RED 82%</code>, <code>Brake 62%</code>, <code>Jerk 0.5 m/s³ — SMOOTH</code>, zero simulator red-light oracle).</em>
+  <em>Left: Dead-center Midtown cruise at <code>41 km/h</code> (<code>6.4 ms</code>, <code>Lane 0.10 m</code>, <code>TL:GRN 86%</code>, <code>Jerk 0.5 m/s³ SMOOTH</code>) with live Neural World View reconstructing the straight corridor. Right: Pure camera-vision red-light crosswalk stop at 6th Ave &amp; W 49th St (<code>5.6 ms</code>, <code>TL:RED 97%</code>, <code>Brake 70%</code>, <code>Jerk 0.6 m/s³ SMOOTH</code>) — notice the <strong>Neural World View (0% Sim GT)</strong> reconstructing the exact 4-way intersection, white crosswalk, and all 6 corner pedestrians strictly from the 8 cameras!</em>
 </p>
 
 ---
 
-<h2 align="center">Inside the Neural Network: FSD v3.0 Real-Time Layer Activation Flow</h2>
+<h2 align="center">Inside the Neural Network: FSD v4.0 Real-Time Activation &amp; BEV World Reconstruction Flow</h2>
 
 <p align="center">
-  <img src="docs/assets/neural_flow_fsd_v3.gif" alt="Real forward-pass FSD v3.0 activations traveling from 8 synchronized HW4 cameras and 14-d coarse map state through CoordConv, Stride-8 High-Res Front Skip, 4-head 360-degree Cross-Camera Self-Attention, and 384-d GRUCell to direct end-to-end controls and vision-only traffic-light outputs" width="100%" />
+  <img src="docs/assets/neural_flow_fsd_v4.gif" alt="Real forward-pass FSD v4.0 activations traveling from 8 synchronized HW4 cameras through Stage 0, Stride-8 Skip, Native 80x224 Upper-Horizon Traffic-Light CNN, 2-Layer 360-degree Cross-Camera Self-Attention, and 384-d GRU into live 6-Channel Predicted BEV World View side-by-side with Ground-Truth BEV and Direct E2E Controls" width="100%" />
 </p>
 <p align="center">
-  <em><strong>100% real PyTorch forward-pass activations from FSD v3.0</strong> (<a href="src/autopilot/visualize_neural_flow_v3.py">visualize_neural_flow_v3.py</a>) across 48 Midtown Manhattan frames covering <strong>Two-Way Double-Yellow Cruise</strong>, <strong>90° Turns</strong>, <strong>Vision-Only Red-Light Stops</strong>, and <strong>Grab3D Pedestrian Yields</strong> across Golden Hour, Noon &amp; Night: watch all 8 HW4 cameras + 14-d coarse map inputs light up Stage 0 edges, the <strong>Stride-8 High-Res Front Skip (21&times;28)</strong>, <strong>CoordConv + 2&times;4 Spatial Strips</strong>, the live <strong>4-Head 360° Cross-Camera Self-Attention [8&times;8]</strong> matrix, and the <strong>16&times;24 384-d GRUCell</strong> grid, decoding directly into <strong>Steer/Throttle/Brake</strong>, <strong>Vision Traffic Light (G/Y/R)</strong>, <strong>Physical Hazard</strong>, and the <strong>8-Waypoint BEV Ribbon</strong> with <strong>zero rule-based overrides</strong>. Open <a href="docs/neural_visualizer.html">docs/neural_visualizer.html</a> in any browser to scrub frames, jump between scenarios, and inspect every layer interactively.</em>
+  <em><strong>100% real PyTorch forward-pass activations from FSD v4.0</strong> (<a href="src/autopilot/visualize_neural_flow_v4.py">visualize_neural_flow_v4.py</a>) across 48 Midtown Manhattan frames covering <strong>Two-Way BEV Cruise</strong>, <strong>90° Turns</strong>, <strong>Vision-Only Red-Light Stops</strong>, and <strong>Grab3D Pedestrian Yields</strong>: compare <strong>NEURAL BEV PRED (LIVE, 0% Sim GT)</strong> directly side-by-side with <strong>SIMULATOR GT (EVAL ONLY)</strong> as the <strong>Native 80×224 Upper-Horizon TL CNN</strong> locks onto overhead red bulbs (<code>95%</code>) and the <strong>BEV World-Reconstruction Decoder</strong> draws intersections, double-yellow lines, crosswalks, and pedestrians live. Open <a href="docs/neural_visualizer.html">docs/neural_visualizer.html</a> in any browser to scrub frames interactively.</em>
 </p>
 
 ---
@@ -65,36 +65,34 @@ This repository documents the **complete iterative engineering and scientific jo
 | **Phase 4.1: 4-Cam Sim + Real Co-Training** (`fsd_v2.1`) | Warm-started 240 `MobileNetV3-Small` weights from `tesla8_hybrid.pt`, added 600 Student-in-the-Loop DAgger R2 frames, co-trained jointly on 4 cameras (`3,000` Godot + `704` real frames) | Cut real Steer MAE −25.7% (`0.2184 → 0.1622`), doubled real pedal (`21% → 45%`), and completed full 90° urban right turn (`314.8 m`, `4.31 ms` Rust). |
 | **Phase 4.2: Full 8-Camera 360° FSD v2.2** (`fsd_v2_2_8cam`) | Upgraded entire stack (PyTorch, ONNX, Godot, & zero-copy Rust GDExtension) to **all 8 exterior HW4 cameras** (`2.61M` params, `5.26 MB`), scaled real training data ~3× (`1,905` train frames + `2,400` 8-cam Godot frames), added **symmetric 8-cam left-right mirroring**, **class-balanced sampling**, and an **auxiliary 5-way CE steering head** | **Best overall model on BOTH worlds:** **47.5%** exact 5-way real steering (**60.0%** on real Yaak EV CAN, **54.0%** CARLA, **82.0%** within-1-bucket), **`0.1351`** real Steer MAE (**−38.1%** vs `v2.0`, beating every prior model), **`0.69 m`** Godot sim waypoint MAE (`90.3%` hazard acc), **`0` collisions** & **`0.46 m`** 60s lane centering live in Godot at **`5.45 ms` (`183.3 FPS`)** pure Rust across all 8 cameras! |
 | **Phase 4.3: Real Midtown GIS World, FSD v2.3 & Self-Healing Loop** (`fsd_v2_3_8cam`) | Built **real NYC Open Data Midtown Manhattan GIS** (`2,832` photogrammetric buildings, `530` one-way/two-way streets, `321` intersections, `2,334` NYC signs, `17` rigged CC0 human pedestrians, interactive `[M]` A\* map); trained **FSD v2.3** on `3,800` Midtown + DAgger R2 frames (`1,029` latched Left/Right turns, zero sim mirroring, frozen visual stem) co-trained with `1,905` real frames (`real_weight=1.25`); upgraded Rust Pure Pursuit with **turn-arc lookahead & smooth continuous EV cruise**, plus **closest-lane turning, amber blinkers, autonomous `[R]` reverse, live mistake penalties, Teacher auto-rescue & dual odometer** | **Multi-turn autonomous Midtown driving (`475.9 m`, 2× 90° turns, `0.71 m` lane error, `0` collisions, `0` ped collisions, `5.6–6.6 ms` Rust)**; silky **`0.0–0.2 m/s³` SMOOTH cruise jerk** (down from `6.9 m/s³` bang-bang); **41.5%** untouched real 5-way (`74.5%` within-1, `61.5%` hazard agree); closed-loop self-healing feedback pipeline with **`6.0×` mistake-penalty loss, contrastive mistake repulsion & verified Before→After Improvement Score**. |
-| **Phase 5: FSD v3.0 Pure End-to-End Neural Engine** (`fsd_v3_8cam`) | **Removed ALL rule-based driving overrides** (zero Pure Pursuit steering rules, zero speed caps, zero oracle `red_light` inputs, zero rule-based reverse during FSD!). Replaced `AvgPool(1,1)` with **`CoordConv` + learned `2×4` spatial strips + stride-8 (`21×28`) high-res front skip + 4-head 360° Cross-Camera Self-Attention + 384-d GRU + 14-d Tesla-style map conditioning + Vision-Only Traffic Light Head (`G/Y/R`) + Direct Controls Head (`steer/throttle/brake`)** (`3.62M` params, `6.95 MB`). Upgraded world with **23 CC0 Grab3D assets** (`24` rigged pedestrians, `2,195` NYC street props), real traffic-signal pole physics colliders, zero daytime headlight glare, and strict legal one-way SCC routing (`525` edges, viaduct trap removed). Trained on `3,600` clean Midtown frames + `2,400` pure neural Student DAgger recovery frames + `1,905` real multi-city frames. | **2.16-mile Midtown pure end-to-end neural benchmark at `5.95 ms` (`168 FPS` CPU):** cut mean lane error **4.2× (`3.70 m → 0.88 m`; `0.77 m` one-way, `1.72 m` two-way)**, slashed curb mounts **−95.5% (`22 → 1`)**, cut missed turns **−87.5% (`16 → 2`)**, achieved **`36` vision-only red-light stops & `47` pedestrian yields**, swung live AI Score **`-1,555 → +260`** (`+2,030` rewards), and set a new project record on the untouched 200-frame real multi-city test (**`47.5%` exact / `78.0%` within-1**). |
+| **Phase 5: FSD v3.0 Pure End-to-End Neural Engine** (`fsd_v3_8cam`) | **Removed ALL rule-based driving overrides** (zero Pure Pursuit steering rules, zero speed caps, zero oracle `red_light` inputs, zero rule-based reverse during FSD!). Replaced `AvgPool(1,1)` with **`CoordConv` + learned `2×4` spatial strips + stride-8 (`21×28`) high-res front skip + 4-head 360° Cross-Camera Self-Attention + 384-d GRU + 14-d Tesla-style map conditioning + Vision-Only Traffic Light Head (`G/Y/R`) + Direct Controls Head (`steer/throttle/brake`)** (`3.62M` params, `6.95 MB`). Upgraded world with **23 CC0 Grab3D assets** (`24` rigged pedestrians, `2,195` NYC street props), real traffic-signal pole physics colliders, zero daytime headlight glare, and strict legal one-way SCC routing (`525` edges, viaduct trap removed). Trained on `3,600` clean Midtown frames + `2,400` pure neural Student DAgger recovery frames + `1,905` real multi-city frames. | **2.16-mile Midtown pure end-to-end neural benchmark at `5.95 ms` (`168 FPS` CPU):** cut mean lane error **4.2× (`3.70 m → 0.88 m`; `0.77 m` one-way, `1.72 m` two-way)**, slashed curb mounts **−95.5% (`22 → 1`)**, cut missed turns **−87.5% (`16 → 2`)**, achieved **`36` vision-only red-light stops & `47` pedestrian yields**, swung live AI Score **`-1,555 → +260`** (`+2,030` rewards), and hit **`47.5%` exact / `78.0%` within-1** on the untouched 200-frame real multi-city test. |
+| **Phase 6: FSD v4.0 "Neural World View"** (`fsd_v4_8cam`) | Added a **live `6×32×32` BEV World-Reconstruction Decoder** (`drivable_road`, `curb_sidewalk`, `double_yellow`, `crosswalk`, `vehicle`, `pedestrian` over `40m × 40m` ego space) whose 128-d pooled world latent feeds directly back into policy & hazard heads, plus a **Native `80×224` Upper-Horizon Traffic-Light CNN** (`front_main[:, :, 8:88, :]`) and **2-Layer 4-Head 360° Cross-Camera Self-Attention** (`5.15M` params, `9.89 MB`). Trained with **`T=8` unrolled BPTT** across `140` unbroken Red→Green launch sequences (`4,200` Midtown BEV + `2,400` Student DAgger + `1,905` real frames, BatchNorm-isolated real co-training). Upgraded zero-copy Rust GDExtension to stream `6,144`-byte `bev_occ` grids into a live **Team-Blue Tesla-Style Neural World View panel** (`[N]` to expand, **0% simulator ground truth**). | **2.16-mile Midtown pure end-to-end benchmark at `6.02 ms` (`166 FPS` CPU):** boosted autonomous distance **`86.5% → 94.1%` (`2.02/2.16 mi`)**, **halved rescues (`18 → 9`)**, **cut green-light launch stalls −56% (`16 → 7`)**, held **`1` curb mount** & **`10` clean 90° turns**, achieved **`90%` Road & `54%` Double-Yellow BEV IoU**, `93.3%` TL accuracy (`95–97%` red confidence live), and reached **`52.0%` exact** on the untouched 200f real test (Round 2). |
 
 ---
 
-## FSD v3.0: Pure End-to-End Spatial-Attention Neural Engine
+## FSD v4.0 "Neural World View": Live BEV Reconstruction + Pure End-to-End Autonomy
 
-FSD v3.0 (`src/autopilot/fsd_v3_model.py`, `src/autopilot/train_fsd_v3.py`, `rust/fsd_runtime/src/core.rs`) removes **every rule-based driving override and simulator oracle** during autonomous driving:
+FSD v4.0 (`src/autopilot/fsd_v4_model.py`, `src/autopilot/bev_rasterizer.py`, `src/autopilot/train_fsd_v4.py`, `sim/godot_tesla_world/scripts/neural_world_view.gd`) answers a core question of camera-only autonomy: **can a `< 10 MB` CPU network reconstruct a live Tesla-style visual representation of the surrounding world strictly from its 8 cameras — and use that world representation to drive?**
 
-- **Zero Rule-Based Overrides:** No Pure Pursuit steering fallback, no hard-coded `if is_turning` speed caps, no rule-based reverse hijacks, and **zero simulator `red_light` or obstacle oracle flags** passed to the runtime. Steering, throttle, and brake come directly from the neural network's own end-to-end `controls` head (`step_v3_end_to_end`).
-- **Spatial-Preserving 360° Vision (`3.62M` params, `6.95 MB` FP16 ONNX):** Replaces global `AdaptiveAvgPool2d(1,1)` with explicit 2D `CoordConv` + learned `2×4` spatial strip pooling + a **stride-8 (`21×28`) high-resolution front skip branch** (`front_wide` + `front_main`) + **4-head 360° Cross-Camera Self-Attention** + **384-dim GRU** + **14-dim coarse map/IMU conditioning** (trained with `±1.2–1.8 m` Gaussian GPS noise + `25%` GPS dropout so the 8 cameras own exact curbs, double-yellow lines, poles, pedestrians, and traffic lights).
-- **Upgraded Midtown World:** 23 Blender-optimized CC0 Grab3D assets (`24` rigged NYC pedestrians, `2,195` batched hydrants/shelters/trash/meters/benches/planters/subways/trees), real `CylinderShape3D` physics colliders on every traffic-signal pole, daytime headlights auto-off at Noon (eliminating camera whiteout glare), high-contrast double-yellow road texture, and strict legal one-way A\* routing (`297/321` legal SCC nodes, `525` edges).
+- **6-Channel Dense BEV World Reconstruction (`6×32×32`, `40m × 40m`):** Gives the vision encoder `6,144` dense spatial supervision targets every frame (`drivable_road`, `curb_sidewalk`, `double_yellow`, `crosswalk`, `vehicle`, `pedestrian`) trained with pos-weighted BCE + soft Dice loss. The pooled `128-d` BEV world latent feeds directly back into the end-to-end `control_head` and `hazard_head`, and streams at `< 0.01 ms` overhead from Rust into Godot's live **Team-Blue Neural World View panel** (`[N]` key to toggle compact/expanded, **0% simulator ground truth**).
+- **Native `80×224` Upper-Horizon Traffic-Light CNN + `T=8` Red→Green BPTT:** Crops the upper horizon band (`y ∈ [8, 88)`) of `front_main` at native pixel resolution before backbone downsampling so 4-pixel overhead signal bulbs survive cleanly (`93.3%` val TL acc, `95–97%` live red stop confidence), while `T=8` recurrent BPTT over `140` unbroken Red→Green launch sequences cuts launch stalls **−56% (`16 → 7`)** and lifts autonomy to **`94.1%`**.
 
 ### Verified 2.16-Mile Midtown City Benchmark (`--eval-miles=2.15`, Zero Rules / Zero Oracles)
 
-| Metric (2.16-Mile Midtown City Run) | FSD v2.3 *(Rules + Oracle Red Light)* | FSD v3.0 Pass 1 *(BC-Only Pure E2E)* | **FSD v3.0 Final *(Stride-8 Skip + Student DAgger Pure E2E)*** | Improvement vs v2.3 |
-| :--- | :---: | :---: | :---: | :---: |
-| **Driving Control Stack** | Pure Pursuit + Speed Rules + Oracle TL | 100% Pure Neural E2E | **100% Pure Neural E2E** | Zero rules / oracles |
-| **Mean Lane Error (Overall)** | `3.70 m` | `3.48 m` | **`0.88 m`** | **−76.2% (4.2× tighter)** |
-| **One-Way Avenue Mean Lane Error** | `3.82 m` | `3.39 m` | **`0.77 m`** | **−79.8% (5.0× tighter)** |
-| **Two-Way Double-Yellow Mean Error** | `2.65 m` | `3.92 m` | **`1.72 m`** | **−35.1%** |
-| **Lane Departure Rate (`> 0.95 m`)** | `75.1%` | `78.9%` | **`29.7%`** | **−45.4 pp** |
-| **Curb / Sidewalk Mounts** | `22` | `19` | **`1`** | **−95.5% (22 → 1)** |
-| **Off-Route / Missed Turns** | `16` | `16` | **`2`** | **−87.5% (16 → 2)** |
-| **Vision-Only Red-Light Stops** | *(Oracle rule)* | `15` | **`36`** | Pure camera vision |
-| **Pedestrian Yield Events** | `12` | `18` | **`47`** | **3.9× more yields** |
-| **Live AI Score (Rewards − Penalties)** | — | `-1,555` | **`+260`** *(`+2,030` rewards)* | **`+1,815` pts vs Pass 1** |
-| **Real Multi-City Held-Out Test (200f)** | `76.5%` W1 | `73.5%` W1 | **`47.5%` Exact / `78.0%` W1** | **New All-Time Best** |
-| **Rust Zero-Copy CPU Latency** | `5.62 ms` | `5.98 ms` | **`5.95 ms` (`168 FPS`)** | Real-time 168 FPS |
+| Metric (2.16-Mile Midtown City Run) | FSD v2.3 *(Rules + Oracle TL)* | **FSD v3.0 *(Pure E2E)*** | **FSD v4.0 *(Neural World View Pure E2E)*** | Highlight |
+| :--- | :---: | :---: | :---: | :--- |
+| **Control & Perception Stack** | Pure Pursuit + Oracle TL | 100% Pure E2E | **100% Pure E2E + Live `6×32×32` BEV** | Zero rules / Zero sim GT |
+| **Autonomous Miles (%)** | `96.4%` *(with rules)* | `86.5%` (`1.86 mi`) | **`94.1%` (`2.02 mi`)** | **+7.6 pp pure-neural autonomy** |
+| **Safety-Driver Rescues** | — | `18` | **`9`** | **−50% fewer rescues** |
+| **Green-Light Launch Stalls (`stuck`)** | — | `16` | **`7`** | **−56% fewer stalls** |
+| **Curb / Sidewalk Mounts** | `22` | **`1`** | **`1`** | **−95.5% vs v2.3** |
+| **Off-Route / Missed Turns** | `16` | **`2`** | **`2`** *(`10` clean 90° turns)* | **−87.5% vs v2.3** |
+| **Mean Lane Error (Overall)** | `3.70 m` | **`0.88 m`** | `2.25 m` *(45% 2-way route)* | v3.0 tightest single-lane lock |
+| **Live BEV World Reconstruction** | None | None | **`90%` Road · `54%` Double-Yellow IoU** | Live `[N]` Team-Blue World View |
+| **Vision Red-Light Accuracy** | *(Oracle rule)* | `36` stops | **`93.3%` val (`95–97%` live red)** | Native `80×224` TL CNN |
+| **Rust Zero-Copy CPU Latency** | `5.62 ms` | **`5.95 ms`** (`168 FPS`) | **`6.02 ms`** (`166 FPS`) | Full BEV + E2E in 6 ms CPU |
 
-*Known remaining focus for future `[T]` feedback rounds:* green-light launch hesitations after clean red-light stops (`16` brief stalls / `18` safety-driver rescues, `86.5%` autonomous distance) and remaining red-light/crosswalk edge cases (`10` red-light runs, `2` ped collisions).
+*Honest scientific tradeoff:* FSD v4.0 achieves our highest pure-neural autonomy (`94.1%`), halves rescues (`18 → 9`) & launch stalls (`16 → 7`), and renders a real-time Tesla-style Neural World View from 8 cameras at `166 FPS` CPU; FSD v3.0 remains tighter on strict lane-center error (`0.88 m`) and fewer bumper contacts (`5` vs `9`) while `32×32` BEV dynamic actor resolution (`1.25 m/cell`) is coarse for small vehicles/pedestrians. Both models are shipped in [MODEL_CARD.md](MODEL_CARD.md) and our [live project page](https://pri-te-sh.github.io/tesla-fsd-distill/).
 
 ---
 

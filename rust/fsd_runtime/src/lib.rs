@@ -4,7 +4,7 @@ pub mod core;
 
 use godot::prelude::*;
 
-use crate::core::{EGO_DIM_V3, FsdCore};
+use crate::core::{BEV_CHANNELS, BEV_GRID_SIZE, EGO_DIM_V3, FsdCore};
 
 struct FsdRuntimeExtension;
 
@@ -64,6 +64,14 @@ impl RustFsdEngine {
     fn is_v3_model(&self) -> bool {
         match &self.core {
             Some(c) => c.is_v3(),
+            None => false,
+        }
+    }
+
+    #[func]
+    fn is_v4_model(&self) -> bool {
+        match &self.core {
+            Some(c) => c.is_v4(),
             None => false,
         }
     }
@@ -152,6 +160,13 @@ impl RustFsdEngine {
                     wps.push(Vector2::new(wp[0], wp[1]));
                 }
                 dict.set("waypoints", &wps);
+
+                if let Some(ref bev_bytes) = out.bev_occ {
+                    let pba = PackedByteArray::from(bev_bytes.as_slice());
+                    dict.set("bev_occ", &pba);
+                    dict.set("bev_size", BEV_GRID_SIZE as i32);
+                    dict.set("bev_channels", BEV_CHANNELS as i32);
+                }
             }
             Err(err) => {
                 self.last_error = err.clone();
@@ -200,6 +215,7 @@ impl RustFsdEngine {
             Ok(out) => {
                 dict.set("ok", true);
                 dict.set("is_v3_e2e", true);
+                dict.set("is_v4_bev", out.is_v4_bev);
                 dict.set("model", &GString::from(core.model_name()));
                 dict.set("backend", &GString::from(core.provider_name()));
                 dict.set("num_cameras", core.num_cameras() as i32);
@@ -221,6 +237,13 @@ impl RustFsdEngine {
                     wps.push(Vector2::new(wp[0], wp[1]));
                 }
                 dict.set("waypoints", &wps);
+
+                if let Some(ref bev_bytes) = out.bev_occ {
+                    let pba = PackedByteArray::from(bev_bytes.as_slice());
+                    dict.set("bev_occ", &pba);
+                    dict.set("bev_size", BEV_GRID_SIZE as i32);
+                    dict.set("bev_channels", BEV_CHANNELS as i32);
+                }
             }
             Err(err) => {
                 self.last_error = err.clone();

@@ -1,0 +1,251 @@
+{
+  "model": "TeslaFSDv4Model",
+  "version": "4.0",
+  "cameras": [
+    "front_wide",
+    "front_main",
+    "front_bumper",
+    "left_pillar",
+    "right_pillar",
+    "left_repeater",
+    "right_repeater",
+    "rear"
+  ],
+  "ego_dim": 14,
+  "gru_dim": 384,
+  "bev_channels": 6,
+  "bev_grid_size": 32,
+  "params_total": 5149619,
+  "params_trainable": 5144547,
+  "train_sim_frames": 5687,
+  "val_sim_frames": 913,
+  "rg_launch_clips": 140,
+  "best_epoch": 4,
+  "best_sim_val": {
+    "wp_mae_m": 0.4796,
+    "steer_mae": 0.0519,
+    "thr_mae": 0.0682,
+    "brk_mae": 0.0816,
+    "spd_mae_kmh": 4.3,
+    "haz_acc": 93.1,
+    "tl_acc": 93.3,
+    "tl_red_recall": 59.9,
+    "tl_yel_stop_recall": 100.0,
+    "clear_false_stop_pct": 5.76,
+    "bev_miou": 41.2,
+    "bev_ch_iou": {
+      "road": 89.8,
+      "curb": 56.2,
+      "double_yellow": 53.7,
+      "crosswalk": 40.1,
+      "vehicle": 2.2,
+      "pedestrian": 5.0
+    }
+  },
+  "best_real_val": {
+    "exact_pct": 73.3,
+    "within1_pct": 85.6
+  },
+  "real_heldout_test": {
+    "exact_pct": 46.5,
+    "within1_pct": 77.5
+  },
+  "onnx": {
+    "fp32_file": "artifacts/fsd_v4/tesla_fsd_v4_8cam_fp32.onnx",
+    "fp16_file": "artifacts/fsd_v4/tesla_fsd_v4_8cam_fp16.onnx",
+    "fp16_size_mb": 9.89,
+    "pytorch_onnx_max_diff": 7.9e-06,
+    "cpu_median_ms": 6.0,
+    "cpu_p95_ms": 6.65,
+    "cpu_fps": 166.6
+  },
+  "total_train_time_s": 712.7,
+  "history": [
+    {
+      "epoch": 1,
+      "train_loss": 6.0514,
+      "sim_val": {
+        "wp_mae_m": 0.4969,
+        "steer_mae": 0.0583,
+        "thr_mae": 0.0824,
+        "brk_mae": 0.0848,
+        "spd_mae_kmh": 4.7,
+        "haz_acc": 93.2,
+        "tl_acc": 91.3,
+        "tl_red_recall": 43.2,
+        "tl_yel_stop_recall": 100.0,
+        "clear_false_stop_pct": 6.23,
+        "bev_miou": 40.3,
+        "bev_ch_iou": {
+          "road": 89.6,
+          "curb": 53.5,
+          "double_yellow": 53.2,
+          "crosswalk": 38.2,
+          "vehicle": 2.1,
+          "pedestrian": 4.8
+        }
+      },
+      "real_val": {
+        "exact_pct": 69.4,
+        "within1_pct": 86.1
+      },
+      "score": 2.8715,
+      "time_s": 113.4
+    },
+    {
+      "epoch": 2,
+      "train_loss": 5.5843,
+      "sim_val": {
+        "wp_mae_m": 0.5363,
+        "steer_mae": 0.0573,
+        "thr_mae": 0.0721,
+        "brk_mae": 0.0855,
+        "spd_mae_kmh": 4.42,
+        "haz_acc": 93.8,
+        "tl_acc": 91.0,
+        "tl_red_recall": 39.6,
+        "tl_yel_stop_recall": 100.0,
+        "clear_false_stop_pct": 6.15,
+        "bev_miou": 40.1,
+        "bev_ch_iou": {
+          "road": 89.5,
+          "curb": 53.8,
+          "double_yellow": 53.0,
+          "crosswalk": 36.8,
+          "vehicle": 2.7,
+          "pedestrian": 5.1
+        }
+      },
+      "real_val": {
+        "exact_pct": 74.4,
+        "within1_pct": 90.6
+      },
+      "score": 2.9202,
+      "time_s": 112.5
+    },
+    {
+      "epoch": 3,
+      "train_loss": 4.9497,
+      "sim_val": {
+        "wp_mae_m": 0.5025,
+        "steer_mae": 0.0542,
+        "thr_mae": 0.0637,
+        "brk_mae": 0.0825,
+        "spd_mae_kmh": 4.22,
+        "haz_acc": 93.4,
+        "tl_acc": 93.1,
+        "tl_red_recall": 58.9,
+        "tl_yel_stop_recall": 100.0,
+        "clear_false_stop_pct": 7.32,
+        "bev_miou": 41.1,
+        "bev_ch_iou": {
+          "road": 89.4,
+          "curb": 55.2,
+          "double_yellow": 52.1,
+          "crosswalk": 38.4,
+          "vehicle": 6.7,
+          "pedestrian": 5.1
+        }
+      },
+      "real_val": {
+        "exact_pct": 72.8,
+        "within1_pct": 87.8
+      },
+      "score": 2.6782,
+      "time_s": 124.3
+    },
+    {
+      "epoch": 4,
+      "train_loss": 4.73,
+      "sim_val": {
+        "wp_mae_m": 0.4796,
+        "steer_mae": 0.0519,
+        "thr_mae": 0.0682,
+        "brk_mae": 0.0816,
+        "spd_mae_kmh": 4.3,
+        "haz_acc": 93.1,
+        "tl_acc": 93.3,
+        "tl_red_recall": 59.9,
+        "tl_yel_stop_recall": 100.0,
+        "clear_false_stop_pct": 5.76,
+        "bev_miou": 41.2,
+        "bev_ch_iou": {
+          "road": 89.8,
+          "curb": 56.2,
+          "double_yellow": 53.7,
+          "crosswalk": 40.1,
+          "vehicle": 2.2,
+          "pedestrian": 5.0
+        }
+      },
+      "real_val": {
+        "exact_pct": 73.3,
+        "within1_pct": 85.6
+      },
+      "score": 2.6007,
+      "time_s": 112.5
+    },
+    {
+      "epoch": 5,
+      "train_loss": 4.2904,
+      "sim_val": {
+        "wp_mae_m": 0.501,
+        "steer_mae": 0.0553,
+        "thr_mae": 0.0673,
+        "brk_mae": 0.0809,
+        "spd_mae_kmh": 4.26,
+        "haz_acc": 93.1,
+        "tl_acc": 93.1,
+        "tl_red_recall": 58.9,
+        "tl_yel_stop_recall": 100.0,
+        "clear_false_stop_pct": 6.54,
+        "bev_miou": 41.2,
+        "bev_ch_iou": {
+          "road": 89.6,
+          "curb": 56.5,
+          "double_yellow": 53.7,
+          "crosswalk": 38.5,
+          "vehicle": 3.5,
+          "pedestrian": 5.5
+        }
+      },
+      "real_val": {
+        "exact_pct": 70.0,
+        "within1_pct": 87.2
+      },
+      "score": 2.669,
+      "time_s": 112.6
+    },
+    {
+      "epoch": 6,
+      "train_loss": 4.2134,
+      "sim_val": {
+        "wp_mae_m": 0.4813,
+        "steer_mae": 0.053,
+        "thr_mae": 0.0664,
+        "brk_mae": 0.0804,
+        "spd_mae_kmh": 4.26,
+        "haz_acc": 93.2,
+        "tl_acc": 93.3,
+        "tl_red_recall": 59.9,
+        "tl_yel_stop_recall": 100.0,
+        "clear_false_stop_pct": 6.31,
+        "bev_miou": 41.9,
+        "bev_ch_iou": {
+          "road": 90.3,
+          "curb": 56.2,
+          "double_yellow": 55.9,
+          "crosswalk": 39.1,
+          "vehicle": 4.5,
+          "pedestrian": 5.1
+        }
+      },
+      "real_val": {
+        "exact_pct": 69.4,
+        "within1_pct": 87.8
+      },
+      "score": 2.6041,
+      "time_s": 124.4
+    }
+  ]
+}

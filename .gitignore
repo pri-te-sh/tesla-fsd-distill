@@ -32,4 +32,9 @@ artifacts/fsd_v3/*
 !artifacts/fsd_v3/*_fp16.onnx
 !artifacts/fsd_v3/*.json
 artifacts/fsd_v3/backups/
+!artifacts/fsd_v4/
+artifacts/fsd_v4/*
+!artifacts/fsd_v4/*_fp16.onnx
+!artifacts/fsd_v4/*.json
+artifacts/fsd_v4/backups/
 sim/assets_src/grab3d_raw/

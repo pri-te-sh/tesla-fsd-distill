@@ -13,6 +13,7 @@ class_name TeslaHUD
 
 const GForceMeterScript = preload("res://scripts/g_force_meter.gd")
 const ManhattanNavMapScript = preload("res://scripts/manhattan_nav_map.gd")
+const NeuralWorldViewScript = preload("res://scripts/neural_world_view.gd")
 
 const CAM_LABELS: Dictionary = {
 	"front_main": "FRONT MAIN",
@@ -61,6 +62,11 @@ var _map_overlay: PanelContainer
 var _map_poi_box: VBoxContainer
 var _map_expanded: bool = false
 
+# Live Team-Blue Tesla FSD Neural World View (100% Neural BEV Predictions — Zero Sim GT!)
+var _neural_world_panel: PanelContainer
+var _neural_world_view: Control
+var _neural_world_expanded: bool = false
+
 # Turn signal HUD arrows & One-Click FSD Issue Reporter button + toast
 var _sig_left_lbl: Label
 var _sig_right_lbl: Label
@@ -98,6 +104,8 @@ func _input(event: InputEvent) -> void:
 			world.cycle_lighting_preset()
 		elif k.keycode == KEY_M:
 			_toggle_expanded_map()
+		elif k.keycode == KEY_N:
+			_toggle_expanded_neural_world()
 
 
 func _make_card_style(bg: Color = Color(0.05, 0.07, 0.11, 0.84), border: Color = Color(0.24, 0.32, 0.45, 0.55), radius: int = 10) -> StyleBoxFlat:
@@ -145,8 +153,8 @@ func _build_ui() -> void:
 	var keys_lbl := Label.new()
 	keys_lbl.text = (
 		"W/S or ↑/↓ : Drive / Reverse   |   A/D or ←/→ : Steer   |   Space : Brake\n"
-		+ "M : Manhattan Nav Map   |   C : View   |   V : 9-Cams   |   L : Lighting   |   H : Help\n"
-		+ "P : Neural FSD v2   |   E : Expert Driver   |   1/2/3/0 : Nav (L/S/R/Auto)\n"
+		+ "M : Nav Map   |   N : Neural World View   |   C : View   |   V : 9-Cams   |   L : Light\n"
+		+ "P : Pure E2E FSD v4   |   E : Expert Driver   |   1/2/3/0 : Nav (L/S/R/Auto)\n"
 		+ "B : Report   |   G : Feedback Loop   |   T : Retrain & Relaunch   |   [ / ] : Blinkers"
 	)
 	keys_lbl.add_theme_font_size_override("font_size", 11)
@@ -550,8 +558,8 @@ func _build_ui() -> void:
 	# --- MIDDLE-LEFT: Live Midtown Manhattan GIS Minimap (Click or press [M] to expand!) ---
 	_map_overlay = PanelContainer.new()
 	_map_overlay.add_theme_stylebox_override("panel", _make_card_style(Color(0.03, 0.045, 0.075, 0.95), Color(0.26, 0.56, 0.92, 0.80), 12))
-	_map_overlay.position = Vector2(16, 260)
-	_map_overlay.size = Vector2(300, 260)
+	_map_overlay.position = Vector2(16, 256)
+	_map_overlay.size = Vector2(280, 206)
 	_map_overlay.clip_contents = true
 	root.add_child(_map_overlay)
 
@@ -601,6 +609,35 @@ func _build_ui() -> void:
 	close_btn.pressed.connect(_toggle_expanded_map)
 	_map_poi_box.add_child(close_btn)
 
+	# --- LOWER-LEFT: Live Team-Blue Tesla FSD Neural World View (Click or press [N] to expand!) ---
+	_neural_world_panel = PanelContainer.new()
+	_neural_world_panel.add_theme_stylebox_override("panel", _make_card_style(Color(0.025, 0.045, 0.085, 0.95), Color(0.18, 0.64, 1.0, 0.85), 12))
+	_neural_world_panel.position = Vector2(16, 472)
+	_neural_world_panel.size = Vector2(280, 270)
+	_neural_world_panel.clip_contents = true
+	root.add_child(_neural_world_panel)
+
+	_neural_world_view = NeuralWorldViewScript.new()
+	_neural_world_view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_neural_world_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_neural_world_view.setup(car)
+	_neural_world_view.toggle_expand_requested.connect(_toggle_expanded_neural_world)
+	_neural_world_panel.add_child(_neural_world_view)
+
+
+func _toggle_expanded_neural_world() -> void:
+	if _neural_world_panel == null or _neural_world_view == null:
+		return
+	_neural_world_expanded = not _neural_world_expanded
+	_neural_world_view.expanded = _neural_world_expanded
+	if _neural_world_expanded:
+		_neural_world_panel.position = Vector2(16, 200)
+		_neural_world_panel.size = Vector2(540, 540)
+		_neural_world_panel.move_to_front()
+	else:
+		_neural_world_panel.position = Vector2(16, 472)
+		_neural_world_panel.size = Vector2(280, 270)
+
 
 func _toggle_expanded_map() -> void:
 	if _map_overlay == null or _nav_map == null:
@@ -613,8 +650,8 @@ func _toggle_expanded_map() -> void:
 		_map_overlay.position = Vector2(36, 36)
 		_map_overlay.size = Vector2(maxf(720.0, vp_sz.x - 72.0), maxf(540.0, vp_sz.y - 72.0))
 	else:
-		_map_overlay.position = Vector2(16, 260)
-		_map_overlay.size = Vector2(300, 260)
+		_map_overlay.position = Vector2(16, 256)
+		_map_overlay.size = Vector2(280, 206)
 
 
 func _on_map_destination_selected(node_id: int, label: String) -> void:
