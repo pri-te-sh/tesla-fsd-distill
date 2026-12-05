@@ -6,6 +6,7 @@
 //! 256-dim GRU hidden vector, and computing smooth Model Y steering & pedal actuation.
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Instant;
 
 use ort::environment::Environment;
@@ -13,6 +14,10 @@ use ort::ep;
 use ort::session::builder::{AutoDevicePolicy, GraphOptimizationLevel};
 use ort::session::Session;
 use ort::value::TensorRef;
+
+/// Process-wide singleton ONNX Runtime Environment so live in-sim model hot-swapping
+/// can create/replace Sessions arbitrarily many times without hitting ORT's 1-env-per-process limit!
+static ORT_ENV: OnceLock<Environment> = OnceLock::new();
 
 pub const IMG_H: usize = 168;
 pub const IMG_W: usize = 224;
@@ -65,7 +70,6 @@ pub struct FsdOutput {
 }
 
 pub struct FsdCore {
-    _env: Environment,
     session: Session,
     num_cameras: usize,
     ego_dim: usize,
@@ -146,20 +150,26 @@ impl FsdCore {
             return Err(format!("ONNX model not found at {}", path.display()));
         }
 
-        let env = if let Some(dylib) = resolve_ort_dylib(path) {
-            ort::init_from(&dylib)
-                .map_err(|e| format!("ort init_from({}) error: {e}", dylib.display()))?
-                .with_name("tesla_fsd_v2")
-                .build()
-                .map_err(|e| format!("ort env error: {e}"))?
+        let env: &'static Environment = if let Some(existing) = ORT_ENV.get() {
+            existing
         } else {
-            ort::init()
-                .with_name("tesla_fsd_v2")
-                .build()
-                .map_err(|e| format!("ort env error: {e}"))?
+            let built = if let Some(dylib) = resolve_ort_dylib(path) {
+                ort::init_from(&dylib)
+                    .map_err(|e| format!("ort init_from({}) error: {e}", dylib.display()))?
+                    .with_name("tesla_fsd_v2")
+                    .build()
+                    .map_err(|e| format!("ort env error: {e}"))?
+            } else {
+                ort::init()
+                    .with_name("tesla_fsd_v2")
+                    .build()
+                    .map_err(|e| format!("ort env error: {e}"))?
+            };
+            let _ = ORT_ENV.set(built);
+            ORT_ENV.get().expect("ORT_ENV initialized")
         };
 
-        let mut builder = Session::builder(&env)
+        let mut builder = Session::builder(env)
             .map_err(|e| format!("ort builder error: {e}"))?
             .with_auto_device(AutoDevicePolicy::PreferCPU)
             .map_err(|e| format!("ort auto device error: {e}"))?
@@ -240,7 +250,6 @@ impl FsdCore {
             .to_string();
 
         Ok(Self {
-            _env: env,
             session,
             num_cameras,
             ego_dim,
