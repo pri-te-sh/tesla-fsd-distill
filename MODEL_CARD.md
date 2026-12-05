@@ -64,16 +64,19 @@ print('12-Ch 48x48 Geo-BEV + Motion shape:      ', bev_occ.shape, '| mem:', bmem
 "
 ```
 
-### Option B — Drive FSD v5.0 Live with Team-Blue 48×48 Geo-BEV, Motion Arrows & TL Reticle in Godot 4.7 NYC
+### Option B — Download & Drive Any Model Live in the Godot 4.7 NYC Simulator (macOS / Windows / Linux)
+
+- **Zero-setup bundles (all 7 FSD models + pre-built Rust GDExtension + ONNX Runtime 1.32.0):**
+  - **macOS (Apple Silicon):** [`TeslaFSD-Sim-macOS-arm64.zip`](https://github.com/pri-te-sh/tesla-fsd-distill/releases/latest/download/TeslaFSD-Sim-macOS-arm64.zip) → install [Godot 4.7 Standard](https://godotengine.org/download/macos/) and run `./run_sim.sh` *(auto-clears Gatekeeper quarantine)*.
+  - **Windows 10/11 (x64):** [`TeslaFSD-Sim-Windows-x64.zip`](https://github.com/pri-te-sh/tesla-fsd-distill/releases/latest/download/TeslaFSD-Sim-Windows-x64.zip) → drop portable [Godot 4.7 Standard](https://godotengine.org/download/windows/) in the folder and double-click `run_sim.bat`.
+  - **Linux (x64):** [`TeslaFSD-Sim-Linux-x64.zip`](https://github.com/pri-te-sh/tesla-fsd-distill/releases/latest/download/TeslaFSD-Sim-Linux-x64.zip) → run `./run_sim.sh`.
+- **Or from source:**
 
 ```bash
 git clone https://github.com/pri-te-sh/tesla-fsd-distill.git
 cd tesla-fsd-distill
-uv sync --python 3.12
-# Optional (macOS/Linux): rebuild native Rust GDExtension (pre-built for Apple Silicon macOS)
-./rust/build_godot_ext.sh
-# Launch Godot 4.7: press [P] for Pure E2E FSD v5.0, [N] to expand 48x48 Geo-BEV + Motion, [M] for Map
-/Applications/Godot.app/Contents/MacOS/Godot --path sim/godot_tesla_world
+./run_sim.sh                  # macOS / Linux (press [K] in-sim to switch models or load custom .onnx!)
+./run_sim.sh --model=v4       # Or boot directly into FSD v4.0 / v3.0 / v2.3 / v2.0
 ```
 
 ### Option C — Inspect Embedded ONNX Model Card Metadata

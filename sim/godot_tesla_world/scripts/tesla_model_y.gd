@@ -117,6 +117,11 @@ var neural_world_expanded: bool = false
 var _rust_fsd: Variant = null
 var use_rust_native_fsd: bool = false
 var _force_http_backend: bool = false
+var active_model_id: String = ""
+var active_model_label: String = "No Model"
+var active_model_path: String = ""
+var active_model_caps: String = ""
+var _cli_requested_model: String = ""
 
 # --- Expert Manhattan Driver & DAgger / Eval Modes ---
 var expert: ExpertDriver = null
@@ -775,41 +780,206 @@ func _setup_expert_driver() -> void:
 	expert.setup(self, world_ref)
 
 
+func _resolve_model_file(rel_repo_path: String, standalone_filename: String) -> String:
+	var proj_dir: String = ProjectSettings.globalize_path("res://")
+	var p_standalone: String = proj_dir.path_join("models").path_join(standalone_filename).simplify_path()
+	if FileAccess.file_exists(p_standalone):
+		return p_standalone
+	var p_repo: String = proj_dir.path_join(rel_repo_path).simplify_path()
+	if FileAccess.file_exists(p_repo):
+		return p_repo
+	return ""
+
+
+func get_available_fsd_models() -> Array[Dictionary]:
+	## Discover all installed FSD ONNX models across both standalone release (`res://models/`) and repo (`../../artifacts/`).
+	var catalog: Array[Dictionary] = [
+		{
+			"id": "v5.2",
+			"aliases": ["v5", "v5.2", "fsd_v5", "5"],
+			"label": "FSD v5.2 · Nav Geo-BEV + Causal Pedals",
+			"short": "FSD v5.2",
+			"badge": "LATEST · 95.7% AUTO · 0% WRONG-WAY",
+			"desc": "8-Cam 360° · 9.2 MB · 12×48×48 Geo-BEV + Motion + Nav FiLM + 4-Sig TL Lock-On (12.5 ms CPU)",
+			"repo": "../../artifacts/fsd_v5/tesla_fsd_v5_8cam_fp16.onnx",
+			"file": "tesla_fsd_v5_8cam_fp16.onnx",
+		},
+		{
+			"id": "v4.0",
+			"aliases": ["v4", "v4.0", "fsd_v4", "4"],
+			"label": "FSD v4.0 · Neural World View (6×32×32)",
+			"short": "FSD v4.0",
+			"badge": "6.0 ms · 94.1% AUTO",
+			"desc": "8-Cam 360° · 9.9 MB · Live 6×32×32 BEV World Decoder + Native 80×224 TL CNN (166 FPS CPU)",
+			"repo": "../../artifacts/fsd_v4/tesla_fsd_v4_8cam_fp16.onnx",
+			"file": "tesla_fsd_v4_8cam_fp16.onnx",
+		},
+		{
+			"id": "v3.0",
+			"aliases": ["v3", "v3.0", "fsd_v3", "3"],
+			"label": "FSD v3.0 · Pure End-to-End Neural",
+			"short": "FSD v3.0",
+			"badge": "5.95 ms · 0.88 m LANE",
+			"desc": "8-Cam 360° · 7.0 MB · CoordConv + 360° Self-Attention + Direct Controls & Vision TL (168 FPS CPU)",
+			"repo": "../../artifacts/fsd_v3/tesla_fsd_v3_8cam_fp16.onnx",
+			"file": "tesla_fsd_v3_8cam_fp16.onnx",
+		},
+		{
+			"id": "v2.3",
+			"aliases": ["v2.3", "fsd_v2_3"],
+			"label": "FSD v2.3 · Midtown GIS Hybrid",
+			"short": "FSD v2.3",
+			"badge": "5.62 ms · PURE PURSUIT",
+			"desc": "8-Cam 360° · 5.3 MB · 8-Waypoint Temporal Planner + Rust Pure Pursuit (178 FPS CPU)",
+			"repo": "../../artifacts/fsd_v2/tesla_fsd_v2_3_8cam_fp16.onnx",
+			"file": "tesla_fsd_v2_3_8cam_fp16.onnx",
+		},
+		{
+			"id": "v2.2",
+			"aliases": ["v2.2", "fsd_v2_2"],
+			"label": "FSD v2.2 · 360° Co-Trained",
+			"short": "FSD v2.2",
+			"badge": "5.45 ms · 82% REAL W1",
+			"desc": "8-Cam 360° · 5.3 MB · Sim + Multi-City Real Co-Trained 8-WP Planner (183 FPS CPU)",
+			"repo": "../../artifacts/fsd_v2/tesla_fsd_v2_2_8cam_fp16.onnx",
+			"file": "tesla_fsd_v2_2_8cam_fp16.onnx",
+		},
+		{
+			"id": "v2.1",
+			"aliases": ["v2.1", "fsd_v2_1"],
+			"label": "FSD v2.1 · 4-Cam Co-Trained",
+			"short": "FSD v2.1",
+			"badge": "3.95 ms · 253 FPS",
+			"desc": "4-Cam Front/Pillar · 4.1 MB · Lightweight Co-Trained 8-WP Planner (253 FPS CPU)",
+			"repo": "../../artifacts/fsd_v2/tesla_fsd_v2_1_cotrain_fp16.onnx",
+			"file": "tesla_fsd_v2_1_cotrain_fp16.onnx",
+		},
+		{
+			"id": "v2.0",
+			"aliases": ["v2", "v2.0", "fsd_v2"],
+			"label": "FSD v2.0 · Fastest 4-Cam Baseline",
+			"short": "FSD v2.0",
+			"badge": "3.53 ms · 283 FPS",
+			"desc": "4-Cam Front/Pillar · 4.1 MB · Ultra-Fast 256-d GRU Temporal Planner (283 FPS CPU)",
+			"repo": "../../artifacts/fsd_v2/tesla_fsd_v2_fp16.onnx",
+			"file": "tesla_fsd_v2_fp16.onnx",
+		},
+	]
+	var out: Array[Dictionary] = []
+	var seen_paths: Dictionary = {}
+	for entry in catalog:
+		var resolved: String = _resolve_model_file(str(entry["repo"]), str(entry["file"]))
+		if not resolved.is_empty():
+			var item: Dictionary = entry.duplicate()
+			item["path"] = resolved
+			out.append(item)
+			seen_paths[resolved] = true
+
+	# Auto-discover any extra custom *.onnx dropped into sim/godot_tesla_world/models/
+	var models_dir: String = ProjectSettings.globalize_path("res://models").simplify_path()
+	if DirAccess.dir_exists_absolute(models_dir):
+		var da := DirAccess.open(models_dir)
+		if da != null:
+			da.list_dir_begin()
+			var fn: String = da.get_next()
+			while not fn.is_empty():
+				if not da.current_is_dir() and fn.to_lower().ends_with(".onnx"):
+					var full_p: String = models_dir.path_join(fn).simplify_path()
+					if not seen_paths.has(full_p):
+						out.append({
+							"id": "custom:" + fn,
+							"aliases": [fn],
+							"label": "Custom · " + fn,
+							"short": fn.get_basename().left(16),
+							"badge": "CUSTOM .ONNX",
+							"desc": "User model loaded from models/" + fn,
+							"path": full_p,
+						})
+				fn = da.get_next()
+			da.list_dir_end()
+	return out
+
+
+func switch_fsd_model(model_path: String, display_label: String = "", model_id: String = "custom") -> Dictionary:
+	## Live hot-swap the active ONNX model inside the zero-copy Rust GDExtension (zero restart required!).
+	if _force_http_backend:
+		return {"ok": false, "error": "HTTP fallback mode active"}
+	if not ClassDB.class_exists(&"RustFsdEngine"):
+		bug_report_toast_text = "Rust GDExtension not loaded — run ./run_sim.sh (Mac/Linux) or run_sim.bat (Windows)!"
+		bug_report_toast_timer = 5.0
+		return {"ok": false, "error": "RustFsdEngine GDExtension unavailable"}
+	if not FileAccess.file_exists(model_path):
+		bug_report_toast_text = "Model file not found: %s" % model_path.get_file()
+		bug_report_toast_timer = 4.0
+		return {"ok": false, "error": "File not found: " + model_path}
+	if _rust_fsd == null:
+		_rust_fsd = ClassDB.instantiate(&"RustFsdEngine")
+	if _rust_fsd == null:
+		return {"ok": false, "error": "Failed to instantiate RustFsdEngine"}
+
+	var ok: bool = bool(_rust_fsd.call("load_model", model_path, 0, "cpu"))
+	if not ok:
+		var err_s: String = str(_rust_fsd.call("get_last_error")) if _rust_fsd.has_method("get_last_error") else "Unknown ORT load error"
+		bug_report_toast_text = "Failed to load %s: %s" % [model_path.get_file(), err_s]
+		bug_report_toast_timer = 5.5
+		push_error("[TeslaModelY] Model switch failed: %s" % err_s)
+		return {"ok": false, "error": err_s}
+
+	use_rust_native_fsd = true
+	_ap_reset_hidden = true
+	last_bev_occ = PackedByteArray()
+	last_tl_vis_prob = 0.0
+	last_tl_class = 0
+	last_tl_probs = [1.0, 0.0, 0.0]
+	_ap_predicted_wps.clear()
+	last_decision.clear()
+
+	var n_cams: int = int(_rust_fsd.call("get_num_cameras")) if _rust_fsd.has_method("get_num_cameras") else 4
+	var is_v5: bool = bool(_rust_fsd.call("is_v5_model")) if _rust_fsd.has_method("is_v5_model") else false
+	var is_v4: bool = bool(_rust_fsd.call("is_v4_model")) if _rust_fsd.has_method("is_v4_model") else false
+	var is_v3: bool = bool(_rust_fsd.call("is_v3_model")) if _rust_fsd.has_method("is_v3_model") else false
+	var tag_str: String = "v5.2 GEO-BEV + MOTION" if is_v5 else ("v4.0 WORLD VIEW" if is_v4 else ("v3.0 PURE E2E" if is_v3 else "v2 PURE PURSUIT"))
+
+	active_model_id = model_id
+	active_model_path = model_path
+	active_model_label = display_label if not display_label.is_empty() else model_path.get_file().get_basename()
+	active_model_caps = "%d-Cam · %s" % [n_cams, tag_str]
+	if autopilot_enabled:
+		autopilot_status = "FSD %s (%s)" % [active_model_label, tag_str]
+
+	bug_report_toast_text = "✓ Switched Tesla FSD -> %s (%s) — press [P] to drive!" % [active_model_label, active_model_caps]
+	bug_report_toast_timer = 4.2
+	print("[TeslaModelY] Native Rust FSD %s GDExtension active (%s, %d-cam, %s) — zero HTTP/JPEG/Python!" % [
+		tag_str, str(_rust_fsd.call("get_provider_name")), n_cams, model_path.get_file()
+	])
+	return {"ok": true, "label": active_model_label, "caps": active_model_caps}
+
+
 func _setup_rust_fsd_engine() -> void:
-	## Load the zero-copy native Rust GDExtension (`RustFsdEngine`) if compiled & present!
+	## Load the zero-copy native Rust GDExtension (`RustFsdEngine`) with requested `--model=` or best installed FSD model!
 	if _force_http_backend:
 		return
 	if not ClassDB.class_exists(&"RustFsdEngine"):
+		push_warning("[TeslaModelY] RustFsdEngine GDExtension not present for this OS — run ./run_sim.sh or run_sim.bat.")
 		return
-	var engine: Variant = ClassDB.instantiate(&"RustFsdEngine")
-	if engine == null:
+	var models: Array[Dictionary] = get_available_fsd_models()
+	# Honor CLI --model=<id|path> if provided!
+	if not _cli_requested_model.is_empty():
+		var req_low: String = _cli_requested_model.to_lower()
+		for m in models:
+			var aliases: Array = m.get("aliases", [])
+			if str(m["id"]).to_lower() == req_low or aliases.has(req_low) or str(m["path"]).get_file().to_lower() == req_low:
+				switch_fsd_model(str(m["path"]), str(m["short"]), str(m["id"]))
+				return
+		if FileAccess.file_exists(_cli_requested_model):
+			switch_fsd_model(_cli_requested_model, _cli_requested_model.get_file().get_basename(), "custom")
+			return
+		push_warning("[TeslaModelY] Requested --model=%s not found; falling back to default." % _cli_requested_model)
+
+	if models.is_empty():
 		return
-	var proj_dir: String = ProjectSettings.globalize_path("res://")
-	var model_path: String = proj_dir.path_join("../../artifacts/fsd_v5/tesla_fsd_v5_8cam_fp16.onnx").simplify_path()
-	if not FileAccess.file_exists(model_path):
-		model_path = proj_dir.path_join("../../artifacts/fsd_v4/tesla_fsd_v4_8cam_fp16.onnx").simplify_path()
-	if not FileAccess.file_exists(model_path):
-		model_path = proj_dir.path_join("../../artifacts/fsd_v3/tesla_fsd_v3_8cam_fp16.onnx").simplify_path()
-	if not FileAccess.file_exists(model_path):
-		model_path = proj_dir.path_join("../../artifacts/fsd_v2/tesla_fsd_v2_3_8cam_fp16.onnx").simplify_path()
-	if not FileAccess.file_exists(model_path):
-		model_path = proj_dir.path_join("../../artifacts/fsd_v2/tesla_fsd_v2_2_8cam_fp16.onnx").simplify_path()
-	if not FileAccess.file_exists(model_path):
-		model_path = proj_dir.path_join("../../artifacts/fsd_v2/tesla_fsd_v2_1_cotrain_fp16.onnx").simplify_path()
-	if not FileAccess.file_exists(model_path):
-		model_path = proj_dir.path_join("../../artifacts/fsd_v2/tesla_fsd_v2_fp16.onnx").simplify_path()
-	if not FileAccess.file_exists(model_path):
-		return
-	var ok: bool = bool(engine.call("load_model", model_path, 0, "cpu"))
-	if ok:
-		_rust_fsd = engine
-		use_rust_native_fsd = true
-		var n_cams: int = int(engine.call("get_num_cameras")) if engine.has_method("get_num_cameras") else 4
-		var is_v5: bool = bool(engine.call("is_v5_model")) if engine.has_method("is_v5_model") else false
-		var is_v4: bool = bool(engine.call("is_v4_model")) if engine.has_method("is_v4_model") else false
-		var is_v3: bool = bool(engine.call("is_v3_model")) if engine.has_method("is_v3_model") else false
-		var tag_str: String = "v5.0 GEOMETRIC BEV + MOTION" if is_v5 else ("v4.0 NEURAL WORLD VIEW" if is_v4 else ("v3.0 PURE E2E" if is_v3 else "v2"))
-		print("[TeslaModelY] Native Rust FSD %s GDExtension active (%s, %d-cam) — zero HTTP/JPEG/Python!" % [tag_str, str(engine.call("get_provider_name")), n_cams])
+	var first_m: Dictionary = models[0]
+	switch_fsd_model(str(first_m["path"]), str(first_m["short"]), str(first_m["id"]))
 
 
 func _build_fsd_path_ribbon() -> void:
@@ -1200,6 +1370,8 @@ func _parse_cli_automation_args() -> void:
 			if not _cli_demo_dir.is_empty():
 				DirAccess.make_dir_recursive_absolute(_cli_demo_dir)
 				print("[FSD-DEMO] Capturing viewport frames -> %s" % _cli_demo_dir)
+		elif arg.begins_with("--model="):
+			_cli_requested_model = arg.split("=")[1]
 		elif arg == "--force-http":
 			_force_http_backend = true
 
@@ -1905,7 +2077,9 @@ func _step_rust_native_fsd() -> void:
 		_ap_reset_hidden = false
 
 	var n_cams: int = int(_rust_fsd.call("get_num_cameras")) if _rust_fsd.has_method("get_num_cameras") else 4
-	var active_cams: Array[String] = FSD_CAMERAS if n_cams == 8 else ["front_wide", "front_main", "left_pillar", "right_pillar"]
+	var active_cams: Array[String] = FSD_CAMERAS
+	if n_cams != 8:
+		active_cams = ["front_wide", "front_main", "left_pillar", "right_pillar"]
 	var bufs: Array[PackedByteArray] = []
 	var img_w: int = FSD_CAPTURE_SIZE.x
 	var img_h: int = FSD_CAPTURE_SIZE.y

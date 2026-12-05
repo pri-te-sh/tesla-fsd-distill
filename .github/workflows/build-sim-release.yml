@@ -1,0 +1,225 @@
+name: Build Cross-Platform FSD Simulator Releases
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag to create/update (e.g. v5.2.0)"
+        required: false
+        default: "v5.2.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-sim-bundle:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            platform: macOS-arm64
+            bin_subdir: macos
+            ext_src: target/release/libfsd_runtime.dylib
+            ext_dst: libfsd_runtime.dylib
+            ort_dst: libonnxruntime.dylib
+            whl_match: arm64.whl
+          - os: windows-latest
+            platform: Windows-x64
+            bin_subdir: windows
+            ext_src: target/release/fsd_runtime.dll
+            ext_dst: fsd_runtime.dll
+            ort_dst: onnxruntime.dll
+            whl_match: win_amd64.whl
+          - os: ubuntu-latest
+            platform: Linux-x64
+            bin_subdir: linux
+            ext_src: target/release/libfsd_runtime.so
+            ext_dst: libfsd_runtime.so
+            ort_dst: libonnxruntime.so
+            whl_match: manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry & build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/fsd_runtime/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('rust/fsd_runtime/Cargo.toml', 'rust/fsd_runtime/Cargo.lock') }}
+
+      - name: Build zero-copy Rust GDExtension
+        working-directory: rust/fsd_runtime
+        shell: bash
+        run: |
+          if [[ "${{ runner.os }}" == "macOS" ]]; then
+            export MACOSX_DEPLOYMENT_TARGET=14.0
+          fi
+          cargo build --release
+
+      - name: Assemble standalone simulator zip (Sim + Native GDExtension + ONNX Runtime + All 7 FSD Models)
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, shutil, tempfile, urllib.request, zipfile
+
+          root = pathlib.Path.cwd()
+          platform = "${{ matrix.platform }}"
+          bin_subdir = "${{ matrix.bin_subdir }}"
+          ext_src = root / "rust/fsd_runtime/${{ matrix.ext_src }}"
+          ext_dst_name = "${{ matrix.ext_dst }}"
+          ort_dst_name = "${{ matrix.ort_dst }}"
+          whl_match = "${{ matrix.whl_match }}"
+          ort_ver = "1.32.0"
+
+          stage = root / "dist" / f"TeslaFSD-Sim-{platform}"
+          if stage.exists():
+              shutil.rmtree(stage)
+
+          # 1. Copy Godot 4.7 project (skipping .godot cache & other OS binaries)
+          def ignore_fn(directory, entries):
+              ignored = []
+              p = pathlib.Path(directory)
+              for e in entries:
+                  if e in (".godot", ".DS_Store"):
+                      ignored.append(e)
+                  if p.name == "bin" and e != bin_subdir:
+                      ignored.append(e)
+              return ignored
+
+          shutil.copytree(root / "sim/godot_tesla_world", stage, ignore=ignore_fn)
+
+          # 2. Install freshly compiled native Rust GDExtension
+          bin_dir = stage / "bin" / bin_subdir
+          bin_dir.mkdir(parents=True, exist_ok=True)
+          shutil.copy2(ext_src, bin_dir / ext_dst_name)
+
+          # 3. Bundle official Microsoft ONNX Runtime 1.32.0 shared library
+          meta = json.loads(urllib.request.urlopen(f"https://pypi.org/pypi/onnxruntime/{ort_ver}/json", timeout=60).read())
+          urls = [u["url"] for u in meta["urls"] if u["packagetype"] == "bdist_wheel" and whl_match in u["filename"]]
+          if not urls:
+              # Fallback substring match (e.g. x86_64 manylinux)
+              fallback = "x86_64.whl" if "x86_64" in whl_match else whl_match
+              urls = [u["url"] for u in meta["urls"] if u["packagetype"] == "bdist_wheel" and fallback in u["filename"]]
+          assert urls, f"No ONNX Runtime {ort_ver} wheel matched {whl_match}"
+          with tempfile.TemporaryDirectory() as td:
+              whl = pathlib.Path(td) / "ort.whl"
+              urllib.request.urlretrieve(urls[0], whl)
+              with zipfile.ZipFile(whl) as zf:
+                  if bin_subdir == "windows":
+                      cands = [m for m in zf.namelist() if m.endswith("/onnxruntime.dll")]
+                  elif bin_subdir == "macos":
+                      cands = [m for m in zf.namelist() if "libonnxruntime" in m and m.endswith(".dylib") and "providers" not in m]
+                  else:
+                      cands = [m for m in zf.namelist() if "libonnxruntime.so" in m and "providers" not in m]
+                  cands.sort(key=len, reverse=True)
+                  assert cands, f"Could not find ORT lib in {urls[0]}"
+                  (bin_dir / ort_dst_name).write_bytes(zf.read(cands[0]))
+                  if bin_subdir != "windows":
+                      os.chmod(bin_dir / ort_dst_name, 0o755)
+
+          # 4. Bundle all 7 released FP16 ONNX models directly into models/
+          models_dir = stage / "models"
+          models_dir.mkdir(parents=True, exist_ok=True)
+          for rel in (
+              "artifacts/fsd_v5/tesla_fsd_v5_8cam_fp16.onnx",
+              "artifacts/fsd_v4/tesla_fsd_v4_8cam_fp16.onnx",
+              "artifacts/fsd_v3/tesla_fsd_v3_8cam_fp16.onnx",
+              "artifacts/fsd_v2/tesla_fsd_v2_3_8cam_fp16.onnx",
+              "artifacts/fsd_v2/tesla_fsd_v2_2_8cam_fp16.onnx",
+              "artifacts/fsd_v2/tesla_fsd_v2_1_cotrain_fp16.onnx",
+              "artifacts/fsd_v2/tesla_fsd_v2_fp16.onnx",
+          ):
+              src = root / rel
+              if src.exists():
+                  shutil.copy2(src, models_dir / src.name)
+
+          # 5. Copy one-click launchers & quickstart guide
+          for fn in ("run_sim.sh", "run_sim.ps1", "run_sim.bat"):
+              shutil.copy2(root / fn, stage / fn)
+          os.chmod(stage / "run_sim.sh", 0o755)
+
+          (stage / "README_QUICKSTART.txt").write_text(
+              "Tesla FSD Distill — Standalone Midtown Manhattan Simulator (" + platform + ")\n"
+              "=====================================================================\n\n"
+              "Includes: Godot 4.7 NYC Midtown project, pre-compiled Zero-Copy Rust GDExtension,\n"
+              "official ONNX Runtime 1.32.0, and ALL 7 released FSD models (v5.2, v4.0, v3.0, v2.3-v2.0)!\n\n"
+              "1. Download Godot 4.7 Standard (free, portable): https://godotengine.org/download/\n"
+              "2. Launch:\n"
+              "   - macOS / Linux: open Terminal in this folder and run:  ./run_sim.sh\n"
+              "     (Automatically clears Apple Gatekeeper quarantine on downloaded .dylib files.)\n"
+              "   - Windows 10/11: drop Godot_v4.7*.exe in this folder (or Downloads) and double-click run_sim.bat\n"
+              "     (If Windows SmartScreen prompts once on the unsigned launcher, click 'More info -> Run anyway'.)\n\n"
+              "3. In-Simulator Controls:\n"
+              "   [P] Engage / Disengage Pure End-to-End FSD\n"
+              "   [K] Open Live Model Selector (hot-swap between FSD v5.2..v2.0 or load any custom .onnx!)\n"
+              "   [M] Interactive Midtown Manhattan Navigation Map (click any destination)\n"
+              "   [N] Expand Live Team-Blue 48x48 Neural World View (0% simulator ground truth)\n"
+              "   [C] Cycle Camera Views   [L] Cycle Day / Golden Hour / Night   [V] Toggle 9-Cam Wall\n",
+              encoding="utf-8",
+          )
+
+          # 6. Compress into release zip
+          zip_path = root / "dist" / f"TeslaFSD-Sim-{platform}.zip"
+          with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+              for f in sorted(stage.rglob("*")):
+                  if f.is_file():
+                      zf.write(f, f.relative_to(root / "dist"))
+          print(f"Created {zip_path} ({zip_path.stat().st_size / (1024*1024):.1f} MB)")
+          PY
+
+      - name: Upload bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TeslaFSD-Sim-${{ matrix.platform }}
+          path: dist/TeslaFSD-Sim-${{ matrix.platform }}.zip
+
+  publish-release:
+    needs: build-sim-bundle
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all platform bundles
+        uses: actions/download-artifact@v4
+        with:
+          path: release_assets
+          merge-multiple: true
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag || 'v5.2.0' }}"
+          NOTES=$(cat <<'EOF'
+          ## Tesla FSD Distill — Standalone Midtown Manhattan Simulator (FSD v5.2)
+
+          Ready-to-run cross-platform bundles containing the **Godot 4.7 Midtown Manhattan GIS simulator**, **pre-compiled Zero-Copy Rust GDExtension**, **ONNX Runtime 1.32.0**, **one-click launchers**, and **all 7 released FSD `.onnx` models** (`v5.2`, `v4.0`, `v3.0`, `v2.3`, `v2.2`, `v2.1`, `v2.0`) with **live in-simulator model hot-swapping (`[K]`)** and a custom `.onnx` file picker!
+
+          ### Quick Start
+          1. Download the `.zip` for your OS below and unzip it.
+          2. Install free portable **Godot 4.7 Standard** from [godotengine.org/download](https://godotengine.org/download/).
+          3. **macOS (Apple Silicon):** Run `./run_sim.sh` in Terminal *(auto-clears macOS Gatekeeper quarantine on unsigned `.dylib` binaries)*.
+             **Windows 10/11 (x64):** Double-click `run_sim.bat` *(click `More info → Run anyway` if SmartScreen prompts once)*.
+             **Linux (x64):** Run `./run_sim.sh`.
+          4. Press **`[K]`** anytime inside the simulator to switch live between FSD v5.2, v4.0, v3.0, v2.3–v2.0, or load any custom `.onnx` file, and **`[P]`** to engage FSD!
+          EOF
+          )
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release_assets/*.zip --clobber
+            gh release edit "$TAG" --notes "$NOTES"
+          else
+            gh release create "$TAG" release_assets/*.zip \
+              --title "Tesla FSD v5.2 — Cross-Platform Simulator & Model Zoo" \
+              --notes "$NOTES"
+          fi

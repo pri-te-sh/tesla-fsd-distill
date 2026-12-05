@@ -100,6 +100,39 @@ FSD v5.2 (`src/autopilot/fsd_v5_model.py`, `src/autopilot/bev_v5_rasterizer.py`,
 
 ---
 
+## Download & Drive the Simulator (macOS / Windows / Linux) + Live Model Switcher
+
+Anyone can download the full Midtown Manhattan 3D simulator, drive the Model Y Juniper, and **hot-swap live between all 7 released FSD models (`v5.2`, `v4.0`, `v3.0`, `v2.3`, `v2.2`, `v2.1`, `v2.0`) or load any custom `.onnx` file** directly inside the simulator by pressing **`[K]`** (or clicking `◈ Model: FSD v5.2 ▾ [K]` in the HUD)!
+
+### Option 1 — Standalone Pre-Built Release Bundles *(Easiest — Zero Python or Rust Required)*
+
+Download the ready-to-run bundle for your OS from [**GitHub Releases**](https://github.com/pri-te-sh/tesla-fsd-distill/releases/latest) (includes Godot 4.7 NYC Midtown project + pre-compiled Zero-Copy Rust GDExtension + ONNX Runtime 1.32.0 + all 7 FSD `.onnx` models):
+
+| Platform | Direct Release Bundle | Special Setup Notes |
+| :--- | :--- | :--- |
+| **macOS (Apple Silicon arm64)** | [**`TeslaFSD-Sim-macOS-arm64.zip`**](https://github.com/pri-te-sh/tesla-fsd-distill/releases/latest/download/TeslaFSD-Sim-macOS-arm64.zip) | Install free [Godot 4.7 Standard](https://godotengine.org/download/macos/) into `/Applications/`, unzip, and run `./run_sim.sh` in Terminal (`run_sim.sh` automatically clears Apple Gatekeeper quarantine `xattr -dr com.apple.quarantine` on the unsigned `.dylib`!). |
+| **Windows 10 / 11 (x64)** | [**`TeslaFSD-Sim-Windows-x64.zip`**](https://github.com/pri-te-sh/tesla-fsd-distill/releases/latest/download/TeslaFSD-Sim-Windows-x64.zip) | Download free portable [Godot 4.7 Standard (.exe)](https://godotengine.org/download/windows/) into the unzipped folder (or `Downloads`), then double-click **`run_sim.bat`** *(click **More info → Run anyway** once if SmartScreen prompts on the unsigned launcher)*. |
+| **Linux (x86_64)** | [**`TeslaFSD-Sim-Linux-x64.zip`**](https://github.com/pri-te-sh/tesla-fsd-distill/releases/latest/download/TeslaFSD-Sim-Linux-x64.zip) | Install [Godot 4.7 Standard](https://godotengine.org/download/linux/), unzip, and run `./run_sim.sh`. |
+
+### Option 2 — Clone & Launch From Source (Any OS, Including Intel Mac)
+
+```bash
+git clone https://github.com/pri-te-sh/tesla-fsd-distill.git
+cd tesla-fsd-distill
+
+# macOS / Linux (auto-fetches ONNX Runtime 1.32.0, builds Rust ext if needed & launches Godot 4.7):
+./run_sim.sh                         # Starts on FSD v5.2; press [K] anytime to switch models!
+./run_sim.sh --model=v4              # Or launch directly into v4.0, v3, v2.3, v2.2, v2.1, v2.0
+./run_sim.sh --model=/path/to/m.onnx # Or load any custom .onnx file
+
+# Windows PowerShell (needs Rust only if cloning from source instead of downloading the Windows zip):
+.\run_sim.ps1 -Model v5.2
+```
+
+**In-Simulator Controls:** `[P]` Engage/Disengage FSD · **`[K]` Switch FSD Model / Load Custom `.onnx`** · `[M]` Interactive Midtown Navigation Map · `[N]` Expand Team-Blue `48×48` Neural World View · `[C]` Cycle Cameras · `[L]` Day/Golden/Night · `[V]` Toggle 9-Cam Wall.
+
+---
+
 ## Why This Experiment?
 
 Modern Vision-Language and Decision Models (VLMs) can reason about complex multi-camera driving scenes zero-shot—identifying pedestrians, cut-ins, blocked lanes, and traffic risk—but cloud inference at **~325 ms per frame (~3 Hz)** is far too slow and network-dependent for real-time closed-loop vehicle control.

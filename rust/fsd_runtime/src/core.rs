@@ -100,14 +100,28 @@ fn resolve_ort_dylib(model_path: &Path) -> Option<PathBuf> {
     }
     let mut candidates: Vec<PathBuf> = Vec::new();
     let abs_model = model_path.canonicalize().unwrap_or_else(|_| model_path.to_path_buf());
-    // 1. Relative to model_path (repo root -> sim/godot_tesla_world/bin/macos or .venv)
+    // 1. Relative to model_path (repo root -> sim/godot_tesla_world/bin/* or standalone sim/models/ -> ../bin/*)
+    if let Some(sim_root) = abs_model.parent().and_then(|p| p.parent()) {
+        candidates.push(sim_root.join("bin/macos/libonnxruntime.dylib"));
+        candidates.push(sim_root.join("bin/linux/libonnxruntime.so"));
+        candidates.push(sim_root.join("bin/windows/onnxruntime.dll"));
+    }
     if let Some(repo_root) = abs_model.parent().and_then(|p| p.parent()).and_then(|p| p.parent()) {
         candidates.push(repo_root.join("sim/godot_tesla_world/bin/macos/libonnxruntime.dylib"));
         candidates.push(repo_root.join("sim/godot_tesla_world/bin/linux/libonnxruntime.so"));
         candidates.push(repo_root.join("sim/godot_tesla_world/bin/windows/onnxruntime.dll"));
         candidates.push(repo_root.join(".venv/lib/python3.12/site-packages/onnxruntime/capi/libonnxruntime.1.32.0.dylib"));
     }
-    // 2. Relative to current executable / cwd
+    // 2. Relative to current working directory (handles custom .onnx loaded from ~/Downloads or Desktop!)
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd.join("bin/macos/libonnxruntime.dylib"));
+        candidates.push(cwd.join("bin/linux/libonnxruntime.so"));
+        candidates.push(cwd.join("bin/windows/onnxruntime.dll"));
+        candidates.push(cwd.join("sim/godot_tesla_world/bin/macos/libonnxruntime.dylib"));
+        candidates.push(cwd.join("sim/godot_tesla_world/bin/linux/libonnxruntime.so"));
+        candidates.push(cwd.join("sim/godot_tesla_world/bin/windows/onnxruntime.dll"));
+    }
+    // 3. Relative to current executable
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             candidates.push(dir.join("libonnxruntime.dylib"));

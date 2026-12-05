@@ -705,6 +705,7 @@
           <li><a href="#vision">Closed-Loop</a></li>
           <li><a href="#architecture">Neural Flow</a></li>
           <li><a href="#benchmarks">Benchmarks</a></li>
+          <li><a href="#simulator">Download Sim</a></li>
           <li><a href="#models">Model Zoo</a></li>
           <li><a href="neural_visualizer.html">Visualizer</a></li>
           <li><a class="nav-cta" href="https://github.com/pri-te-sh/tesla-fsd-distill" target="_blank" rel="noopener">GitHub ↗</a></li>
@@ -728,9 +729,9 @@
               Zero rule-based overrides. Zero simulator ground truth. Eight calibrated HW4 cameras lift directly onto a 48×48 BEV world with ego-warped motion memory, fuse Navigation FiLM &amp; a 3×3 Forward Ego-Corridor pool with locked 4-signal traffic-light mastery, and drive causally at 95.7% Midtown autonomy with 0.0% wrong-way in zero-copy Rust.
             </p>
             <div class="hero-actions">
-              <a class="btn btn-primary" href="#models">Download FSD v5.2 (.onnx)</a>
-              <a class="btn btn-ghost" href="neural_visualizer.html">Interactive 48×48 Visualizer ↗</a>
-              <a class="btn btn-ghost" href="https://github.com/pri-te-sh/tesla-fsd-distill/blob/main/MODEL_CARD.md" target="_blank" rel="noopener">Model Card</a>
+              <a class="btn btn-primary" href="#simulator">Download Simulator (Mac / Win)</a>
+              <a class="btn btn-ghost" href="#models">Model Zoo (.onnx)</a>
+              <a class="btn btn-ghost" href="neural_visualizer.html">48×48 Visualizer ↗</a>
             </div>
           </div>
         </div>
@@ -967,13 +968,64 @@
       </div>
     </section>
 
+    <!-- DOWNLOAD & DRIVE THE SIMULATOR (MAC / WINDOWS / LINUX) -->
+    <section id="simulator" class="reveal">
+      <div class="container">
+        <div class="sec-head">
+          <div>
+            <div class="eyebrow">04 · Run Locally on Your Machine</div>
+            <h2>Download the Simulator &amp; Switch Any Model Live.</h2>
+          </div>
+          <p class="sec-desc">
+            Every standalone release bundle includes the full Godot 4.7 Midtown Manhattan world, pre-compiled Zero-Copy Rust GDExtension, ONNX Runtime 1.32.0, one-click launchers, and <strong>all 7 FSD models (v5.2–v2.0)</strong>. Press <code>[K]</code> anytime in-sim to hot-swap models or browse for any custom <code>.onnx</code> file.
+          </p>
+        </div>
+
+        <div class="arch-grid" style="grid-template-columns: repeat(3, 1fr); margin-bottom: 24px;">
+          <div class="arch-card active">
+            <div class="arch-num">MACOS · APPLE SILICON</div>
+            <h3>macOS arm64 Bundle</h3>
+            <p>Pre-built <code>libfsd_runtime.dylib</code> + <code>libonnxruntime.dylib</code> + all 7 FSD models + <code>run_sim.sh</code> (auto-clears Apple Gatekeeper quarantine).</p>
+            <div style="margin-top:16px;">
+              <a class="btn btn-primary" style="width:100%;justify-content:center;" href="https://github.com/pri-te-sh/tesla-fsd-distill/releases/latest/download/TeslaFSD-Sim-macOS-arm64.zip">↓ Download macOS (.zip)</a>
+            </div>
+          </div>
+          <div class="arch-card">
+            <div class="arch-num">WINDOWS 10 / 11 · X64</div>
+            <h3>Windows x64 Bundle</h3>
+            <p>Pre-built <code>fsd_runtime.dll</code> + <code>onnxruntime.dll</code> + all 7 FSD models + double-click <code>run_sim.bat</code> (no Python or Rust install needed).</p>
+            <div style="margin-top:16px;">
+              <a class="btn btn-primary" style="width:100%;justify-content:center;" href="https://github.com/pri-te-sh/tesla-fsd-distill/releases/latest/download/TeslaFSD-Sim-Windows-x64.zip">↓ Download Windows (.zip)</a>
+            </div>
+          </div>
+          <div class="arch-card">
+            <div class="arch-num">LINUX · X86_64</div>
+            <h3>Linux x64 Bundle</h3>
+            <p>Pre-built <code>libfsd_runtime.so</code> + <code>libonnxruntime.so</code> + all 7 FSD models + <code>run_sim.sh</code>. Also supports building from source on any OS.</p>
+            <div style="margin-top:16px;">
+              <a class="btn btn-ghost" style="width:100%;justify-content:center;" href="https://github.com/pri-te-sh/tesla-fsd-distill/releases/latest/download/TeslaFSD-Sim-Linux-x64.zip">↓ Download Linux (.zip)</a>
+            </div>
+          </div>
+        </div>
+
+        <div class="two-col" style="margin-top: 16px;">
+          <div class="honest-note" style="margin-top:0;">
+            <strong>macOS Setup Notes:</strong> Install free portable <a href="https://godotengine.org/download/macos/" target="_blank" rel="noopener" style="color:var(--blue);text-decoration:none;">Godot 4.7 Standard ↗</a> into <code>/Applications/</code>, unzip the bundle, and run <code>./run_sim.sh</code> in Terminal. Because the Rust <code>.dylib</code> isn't Apple-notarized, <code>run_sim.sh</code> automatically runs <code>xattr -dr com.apple.quarantine bin/macos</code> so Gatekeeper won't block it. <em>(Intel Macs: clone the repo and run <code>./run_sim.sh</code> with Rust installed to auto-compile for x86_64.)</em>
+          </div>
+          <div class="honest-note" style="margin-top:0;">
+            <strong>Windows 10/11 Setup Notes:</strong> Download free portable <a href="https://godotengine.org/download/windows/" target="_blank" rel="noopener" style="color:var(--blue);text-decoration:none;">Godot 4.7 Standard (.exe) ↗</a>, drop it into the unzipped simulator folder (or <code>Downloads</code>), and double-click <code>run_sim.bat</code>. Windows SmartScreen may ask once on the unsigned launcher — click <strong>More info → Run anyway</strong>. Press <code>[K]</code> inside the sim to switch between FSD v5.2–v2.0 or load any custom <code>.onnx</code>!
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- MODEL ZOO & TRY IT YOURSELF -->
     <section id="models" class="reveal">
       <div class="container">
         <div class="sec-head">
           <div>
-            <div class="eyebrow">04 · Open Weights &amp; Reproducibility</div>
-            <h2>Download Models &amp; Try It Yourself.</h2>
+            <div class="eyebrow">05 · Open Weights &amp; Reproducibility</div>
+            <h2>Download Individual Models &amp; Try It Yourself.</h2>
           </div>
           <p class="sec-desc">
             Every FP16-weight ONNX release is embedded with full model card metadata and ready for immediate CPU inference via <code>onnxruntime</code> or live driving in Godot 4.7.
@@ -1059,13 +1111,31 @@
             <div class="code-card">
               <div class="code-tabs">
                 <div class="tab-group">
-                  <button class="tab-btn active" onclick="showTab('py', this)">Python ONNX</button>
-                  <button class="tab-btn" onclick="showTab('godot', this)">Godot 4.7 Sim</button>
-                  <button class="tab-btn" onclick="showTab('meta', this)">Model Metadata</button>
+                  <button class="tab-btn active" onclick="showTab('mac', this)">macOS / Linux</button>
+                  <button class="tab-btn" onclick="showTab('win', this)">Windows</button>
+                  <button class="tab-btn" onclick="showTab('py', this)">Python ONNX</button>
+                  <button class="tab-btn" onclick="showTab('meta', this)">Metadata</button>
                 </div>
                 <button class="copy-btn" id="copyBtn" onclick="copyActiveCode()">Copy</button>
               </div>
-              <pre id="pane-py" class="code-pane active"><code># 1. Download FSD v5.0 Geo-BEV + Motion + TL Lock-On (8.56 MB)
+              <pre id="pane-mac" class="code-pane active"><code># Option 1: Unzip TeslaFSD-Sim-macOS-arm64.zip (all 7 models included!)
+# Option 2: Or clone the repo directly:
+git clone https://github.com/pri-te-sh/tesla-fsd-distill.git
+cd tesla-fsd-distill
+
+# Launch simulator (auto-installs ONNX Runtime &amp; clears macOS quarantine!)
+./run_sim.sh                      # Starts on FSD v5.2 (press [K] to switch!)
+./run_sim.sh --model=v4           # Or boot straight into v4.0 / v3 / v2.3 / v2.0
+./run_sim.sh --model=~/custom.onnx</code></pre>
+              <pre id="pane-win" class="code-pane"><code># 1. Download &amp; unzip TeslaFSD-Sim-Windows-x64.zip from Releases above
+# 2. Download free portable Godot 4.7 Standard (.exe) from godotengine.org
+# 3. Double-click run_sim.bat (or launch a specific model in PowerShell):
+.\run_sim.ps1                     # Starts on FSD v5.2 (press [K] to switch!)
+.\run_sim.ps1 -Model v4           # Boot directly into FSD v4.0
+.\run_sim.ps1 -Model "C:\path\my_model.onnx"
+
+# Inside simulator: [P] Engage FSD  |  [K] Switch Model / Load .onnx  |  [M] Map</code></pre>
+              <pre id="pane-py" class="code-pane"><code># 1. Download FSD v5.2 Nav-Conditioned Geo-BEV + Causal Pedals (9.20 MB)
 curl -LO https://github.com/pri-te-sh/tesla-fsd-distill/raw/main/artifacts/fsd_v5/tesla_fsd_v5_8cam_fp16.onnx
 pip install onnxruntime numpy
 
@@ -1085,16 +1155,6 @@ print('Controls [steer, thr, brk]:', np.round(ctrl[0], 3))
 print('TL Lock [u, v, vis_prob]:  ', np.round(tl_loc[0], 3))
 print('12-Ch 48x48 Geo-BEV shape: ', bev_occ.shape)
 "</code></pre>
-              <pre id="pane-godot" class="code-pane"><code># Clone &amp; run FSD v5.0 live in Godot 4.7 Midtown NYC
-git clone https://github.com/pri-te-sh/tesla-fsd-distill.git
-cd tesla-fsd-distill
-uv sync --python 3.12
-
-# Optional: rebuild native Rust GDExtension (pre-built for macOS)
-./rust/build_godot_ext.sh
-
-# Open simulator -> [P] FSD v5.0, [N] 48x48 Geo-BEV + Motion, [M] Map
-/Applications/Godot.app/Contents/MacOS/Godot --path sim/godot_tesla_world</code></pre>
               <pre id="pane-meta" class="code-pane"><code># Inspect embedded Model Card metadata stamped in the .onnx file
 uv run python -c "
 import onnx

@@ -68,9 +68,13 @@ var _neural_world_panel: PanelContainer
 var _neural_world_view: Control
 var _neural_world_expanded: bool = false
 
-# Turn signal HUD arrows & One-Click FSD Issue Reporter button + toast
+# Turn signal HUD arrows, Live Model Selector & One-Click FSD Issue Reporter button + toast
 var _sig_left_lbl: Label
 var _sig_right_lbl: Label
+var _model_btn: Button
+var _model_modal: PanelContainer
+var _model_list_box: VBoxContainer
+var _model_file_dialog: FileDialog
 var _report_btn: Button
 var _loop_btn: Button
 var _retrain_btn: Button
@@ -107,6 +111,10 @@ func _input(event: InputEvent) -> void:
 			_toggle_expanded_map()
 		elif k.keycode == KEY_N:
 			_toggle_expanded_neural_world()
+		elif k.keycode == KEY_K:
+			_toggle_model_selector()
+		elif k.keycode == KEY_ESCAPE and _model_modal != null and _model_modal.visible:
+			_model_modal.visible = false
 
 
 func _make_card_style(bg: Color = Color(0.05, 0.07, 0.11, 0.84), border: Color = Color(0.24, 0.32, 0.45, 0.55), radius: int = 10) -> StyleBoxFlat:
@@ -154,9 +162,9 @@ func _build_ui() -> void:
 	var keys_lbl := Label.new()
 	keys_lbl.text = (
 		"W/S or ↑/↓ : Drive / Reverse   |   A/D or ←/→ : Steer   |   Space : Brake\n"
-		+ "M : Nav Map   |   N : Neural World View   |   C : View   |   V : 9-Cams   |   L : Light\n"
-		+ "P : Pure E2E FSD v5   |   E : Expert Driver   |   1/2/3/0 : Nav (L/S/R/Auto)\n"
-		+ "B : Report   |   G : Feedback Loop   |   T : Retrain & Relaunch   |   [ / ] : Blinkers"
+		+ "M : Nav Map   |   N : Neural World   |   K : Switch FSD Model   |   C : View   |   L : Light\n"
+		+ "P : Engage FSD   |   E : Expert Driver   |   V : 9-Cams   |   1/2/3/0 : Nav (L/S/R/Auto)\n"
+		+ "B : Report   |   G : Feedback Loop   |   T : Retrain   |   [ / ] : Blinkers"
 	)
 	keys_lbl.add_theme_font_size_override("font_size", 11)
 	keys_lbl.add_theme_color_override("font_color", Color(0.72, 0.79, 0.88))
@@ -393,7 +401,29 @@ func _build_ui() -> void:
 	_odo_label.add_theme_color_override("font_color", Color(0.74, 0.86, 0.96))
 	cluster_v.add_child(_odo_label)
 
-	# --- BOTTOM-CENTER: 3-Button FSD Feedback & One-Click Retrain Stack ---
+	# --- BOTTOM-CENTER: Live FSD Model Switcher + Feedback & One-Click Retrain Stack ---
+	_model_btn = Button.new()
+	_model_btn.text = "◈ Model: FSD v5.2 ▾ [K]"
+	_model_btn.tooltip_text = "Hot-swap between FSD v5.2, v4.0, v3.0, v2.3–v2.0 or load any custom .onnx file live!"
+	_model_btn.anchor_left = 0.0
+	_model_btn.anchor_right = 0.0
+	_model_btn.anchor_top = 1.0
+	_model_btn.anchor_bottom = 1.0
+	_model_btn.offset_left = 502
+	_model_btn.offset_right = 720
+	_model_btn.offset_top = -188
+	_model_btn.offset_bottom = -150
+	_model_btn.add_theme_font_size_override("font_size", 12)
+	_model_btn.add_theme_color_override("font_color", Color(0.84, 0.96, 1.0))
+	var mdl_norm := _make_card_style(Color(0.05, 0.16, 0.28, 0.94), Color(0.14, 0.72, 0.98, 0.92), 9)
+	var mdl_hov := _make_card_style(Color(0.08, 0.24, 0.42, 0.98), Color(0.32, 0.84, 1.0, 1.0), 9)
+	_model_btn.add_theme_stylebox_override("normal", mdl_norm)
+	_model_btn.add_theme_stylebox_override("hover", mdl_hov)
+	_model_btn.add_theme_stylebox_override("pressed", mdl_hov)
+	_model_btn.focus_mode = Control.FOCUS_NONE
+	_model_btn.pressed.connect(_toggle_model_selector)
+	root.add_child(_model_btn)
+
 	_retrain_btn = Button.new()
 	_retrain_btn.text = "⚡ Retrain Model [T]"
 	_retrain_btn.tooltip_text = "One-click retrain on all collected reports & live feedback in Terminal, then auto-relaunch simulator!"
@@ -479,8 +509,8 @@ func _build_ui() -> void:
 	_report_toast_panel.anchor_bottom = 1.0
 	_report_toast_panel.offset_left = 18
 	_report_toast_panel.offset_right = 720
-	_report_toast_panel.offset_top = -190
-	_report_toast_panel.offset_bottom = -152
+	_report_toast_panel.offset_top = -234
+	_report_toast_panel.offset_bottom = -196
 	_report_toast_panel.visible = false
 	_report_toast_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(_report_toast_panel)
@@ -624,6 +654,144 @@ func _build_ui() -> void:
 	_neural_world_view.setup(car)
 	_neural_world_view.toggle_expand_requested.connect(_toggle_expanded_neural_world)
 	_neural_world_panel.add_child(_neural_world_view)
+
+	# --- CENTER MODAL: Live Team-Blue FSD Model Selector ([K] or click Model pill!) ---
+	_model_modal = PanelContainer.new()
+	_model_modal.add_theme_stylebox_override("panel", _make_card_style(Color(0.035, 0.055, 0.095, 0.97), Color(0.16, 0.72, 0.98, 0.92), 14))
+	_model_modal.anchor_left = 0.5
+	_model_modal.anchor_right = 0.5
+	_model_modal.anchor_top = 0.5
+	_model_modal.anchor_bottom = 0.5
+	_model_modal.offset_left = -310
+	_model_modal.offset_right = 310
+	_model_modal.offset_top = -270
+	_model_modal.offset_bottom = 270
+	_model_modal.visible = false
+	root.add_child(_model_modal)
+
+	var mv := VBoxContainer.new()
+	mv.add_theme_constant_override("separation", 8)
+	_model_modal.add_child(mv)
+
+	var m_hdr_row := HBoxContainer.new()
+	mv.add_child(m_hdr_row)
+
+	var m_title := Label.new()
+	m_title.text = "TESLA FSD MODEL SELECTOR  •  LIVE ZERO-COPY HOT-SWAP"
+	m_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	m_title.add_theme_font_size_override("font_size", 14)
+	m_title.add_theme_color_override("font_color", Color(0.28, 0.82, 1.0))
+	m_hdr_row.add_child(m_title)
+
+	var m_close := Button.new()
+	m_close.text = "✕ Close [K]"
+	m_close.focus_mode = Control.FOCUS_NONE
+	m_close.add_theme_font_size_override("font_size", 12)
+	m_close.pressed.connect(func(): _model_modal.visible = false)
+	m_hdr_row.add_child(m_close)
+
+	var m_sub := Label.new()
+	m_sub.text = "Select any released ONNX model to drive the Model Y live in zero-copy Rust, or browse for a custom .onnx file."
+	m_sub.add_theme_font_size_override("font_size", 11)
+	m_sub.add_theme_color_override("font_color", Color(0.70, 0.78, 0.88))
+	m_sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	mv.add_child(m_sub)
+
+	var m_scroll := ScrollContainer.new()
+	m_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	m_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	mv.add_child(m_scroll)
+
+	_model_list_box = VBoxContainer.new()
+	_model_list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_model_list_box.add_theme_constant_override("separation", 6)
+	m_scroll.add_child(_model_list_box)
+
+	var m_foot := HBoxContainer.new()
+	m_foot.add_theme_constant_override("separation", 8)
+	mv.add_child(m_foot)
+
+	var browse_btn := Button.new()
+	browse_btn.text = "📂 Load Custom .onnx File..."
+	browse_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	browse_btn.focus_mode = Control.FOCUS_NONE
+	browse_btn.add_theme_font_size_override("font_size", 12)
+	browse_btn.add_theme_color_override("font_color", Color(0.86, 0.96, 1.0))
+	browse_btn.add_theme_stylebox_override("normal", _make_card_style(Color(0.06, 0.18, 0.30, 0.94), Color(0.20, 0.74, 1.0, 0.88), 8))
+	browse_btn.add_theme_stylebox_override("hover", _make_card_style(Color(0.10, 0.28, 0.46, 0.98), Color(0.38, 0.86, 1.0, 1.0), 8))
+	browse_btn.pressed.connect(func():
+		if _model_file_dialog != null:
+			_model_file_dialog.popup_centered_ratio(0.62)
+	)
+	m_foot.add_child(browse_btn)
+
+	_model_file_dialog = FileDialog.new()
+	_model_file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	_model_file_dialog.access = FileDialog.ACCESS_FILESYSTEM
+	_model_file_dialog.title = "Select an FSD ONNX Model (.onnx)"
+	_model_file_dialog.filters = PackedStringArray(["*.onnx ; ONNX Neural Model"])
+	_model_file_dialog.file_selected.connect(func(sel_path: String):
+		if car != null:
+			var res: Dictionary = car.switch_fsd_model(sel_path, sel_path.get_file().get_basename(), "custom:" + sel_path.get_file())
+			if bool(res.get("ok", false)):
+				_rebuild_model_selector_list()
+				_model_modal.visible = false
+	)
+	root.add_child(_model_file_dialog)
+
+
+func _toggle_model_selector() -> void:
+	if _model_modal == null:
+		return
+	_model_modal.visible = not _model_modal.visible
+	if _model_modal.visible:
+		_rebuild_model_selector_list()
+		_model_modal.move_to_front()
+
+
+func _rebuild_model_selector_list() -> void:
+	if _model_list_box == null or car == null:
+		return
+	for ch in _model_list_box.get_children():
+		ch.queue_free()
+	var models: Array[Dictionary] = car.get_available_fsd_models()
+	if models.is_empty():
+		var empty_l := Label.new()
+		empty_l.text = "No .onnx models found in models/ or artifacts/. Click 'Load Custom .onnx File...' below."
+		empty_l.add_theme_font_size_override("font_size", 12)
+		empty_l.add_theme_color_override("font_color", Color(1.0, 0.65, 0.40))
+		empty_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_model_list_box.add_child(empty_l)
+		return
+
+	for m in models:
+		var m_path: String = str(m.get("path", ""))
+		var m_id: String = str(m.get("id", ""))
+		var m_short: String = str(m.get("short", m_id))
+		var is_active: bool = (m_path == car.active_model_path)
+		var btn := Button.new()
+		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		btn.focus_mode = Control.FOCUS_NONE
+		btn.text = "%s%s   [%s]\n%s" % [
+			"● ACTIVE  " if is_active else "○ ",
+			str(m.get("label", m_short)),
+			str(m.get("badge", "")),
+			str(m.get("desc", m_path.get_file())),
+		]
+		btn.add_theme_font_size_override("font_size", 12)
+		btn.add_theme_color_override("font_color", Color(0.95, 0.99, 1.0) if is_active else Color(0.80, 0.88, 0.96))
+		var bg_c: Color = Color(0.06, 0.22, 0.36, 0.96) if is_active else Color(0.055, 0.085, 0.14, 0.92)
+		var bd_c: Color = Color(0.20, 0.80, 1.0, 1.0) if is_active else Color(0.24, 0.34, 0.48, 0.70)
+		btn.add_theme_stylebox_override("normal", _make_card_style(bg_c, bd_c, 9))
+		btn.add_theme_stylebox_override("hover", _make_card_style(Color(0.09, 0.26, 0.44, 0.98), Color(0.36, 0.86, 1.0, 1.0), 9))
+		btn.add_theme_stylebox_override("pressed", _make_card_style(Color(0.12, 0.32, 0.52, 1.0), Color(0.50, 0.92, 1.0, 1.0), 9))
+		btn.pressed.connect(func():
+			var res: Dictionary = car.switch_fsd_model(m_path, m_short, m_id)
+			if bool(res.get("ok", false)):
+				_rebuild_model_selector_list()
+				_model_modal.visible = false
+		)
+		_model_list_box.add_child(btn)
 
 
 func _toggle_expanded_neural_world() -> void:
@@ -822,6 +990,9 @@ func _process(delta: float) -> void:
 			_report_btn.text = "⚑ Report FSD [B] (%d)" % car.bug_report_count
 		else:
 			_report_btn.text = "⚑ Report FSD [B]"
+	if _model_btn != null:
+		var lbl_s: String = car.active_model_label if not car.active_model_label.is_empty() else "Select Model"
+		_model_btn.text = "◈ Model: %s ▾ [K]" % lbl_s
 	if _loop_btn != null:
 		if car.auto_teacher_rescue_active:
 			_loop_btn.text = "⚡ RESCUE #%d (+%d)" % [car.auto_rescue_count, car.live_feedback_frames]

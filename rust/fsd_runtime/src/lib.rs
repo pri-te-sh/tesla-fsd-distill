@@ -2,6 +2,7 @@
 
 pub mod core;
 
+use godot::classes::ProjectSettings;
 use godot::prelude::*;
 
 use crate::core::{EGO_DIM_V3, FsdCore};
@@ -21,9 +22,28 @@ pub struct RustFsdEngine {
 
 #[godot_api]
 impl RustFsdEngine {
-    /// Load an FSD v2 ONNX model (`tesla_fsd_v2_fp16.onnx`) into the native Rust ORT engine.
+    /// Load any FSD ONNX model (v2.0..v5.2 or custom) into the native Rust ORT engine (supports live hot-swap!).
     #[func]
     fn load_model(&mut self, model_path: GString, intra_threads: i32, backend_mode: GString) -> bool {
+        // Ensure ORT_DYLIB_PATH can always resolve Godot's res://bin/<os>/ even when loading a custom .onnx from ~/Downloads!
+        if std::env::var_os("ORT_DYLIB_PATH").is_none() {
+            let ps = ProjectSettings::singleton();
+            let res_candidates = [
+                "res://bin/macos/libonnxruntime.dylib",
+                "res://bin/windows/onnxruntime.dll",
+                "res://bin/linux/libonnxruntime.so",
+            ];
+            for rc in res_candidates {
+                let abs = ps.globalize_path(rc).to_string();
+                if std::path::Path::new(&abs).exists() {
+                    // SAFETY: Called on Godot's main thread prior to ORT environment init.
+                    unsafe {
+                        std::env::set_var("ORT_DYLIB_PATH", &abs);
+                    }
+                    break;
+                }
+            }
+        }
         let path_str = model_path.to_string();
         let threads = if intra_threads < 0 { 0 } else { intra_threads as usize };
         let mode_str = backend_mode.to_string();
