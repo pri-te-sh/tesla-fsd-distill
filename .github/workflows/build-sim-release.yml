@@ -20,7 +20,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14
+          - os: macos-latest
             platform: macOS-arm64
             bin_subdir: macos
             ext_src: target/release/libfsd_runtime.dylib
