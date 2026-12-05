@@ -1,12 +1,12 @@
 {
   "auto_reverse_triggers": 0,
   "auto_teacher_rescues": 0,
-  "avg_speed_kmh": 26.9,
+  "avg_speed_kmh": 34.1,
   "collisions": 0,
   "destinations_arrived": 0,
-  "distance_driven_m": 164.6,
+  "distance_driven_m": 170.8,
   "distance_driven_miles": 0.1,
-  "duration_s": 22.0,
+  "duration_s": 18.0,
   "fsd_autonomous_miles": 0.1,
   "fsd_autonomy_pct": 100.0,
   "fsd_score": 0,
@@ -17,11 +17,11 @@
     "turn": 0
   },
   "improvement_score": 0,
-  "inference_calls": 374,
+  "inference_calls": 310,
   "lane_departure_pct": 0.0,
-  "mean_bridge_latency_ms": 12.13,
-  "mean_lane_error_m": 0.24,
-  "min_obstacle_clearance_m": 2.0,
+  "mean_bridge_latency_ms": 11.63,
+  "mean_lane_error_m": 0.05,
+  "min_obstacle_clearance_m": 94.2,
   "min_pedestrian_clearance_m": 99.0,
   "mistakes": {
     "curb": 0,
@@ -29,12 +29,13 @@
     "pedestrian": 0,
     "red_light": 0,
     "stuck": 0,
-    "vehicle": 0
+    "vehicle": 0,
+    "wrong_way": 0
   },
   "model": "tesla_fsd_v5_8cam_fp16.onnx",
   "oneway_departure_pct": 0.0,
-  "oneway_mean_lane_error_m": 0.24,
-  "oneway_samples": 995,
+  "oneway_mean_lane_error_m": 0.05,
+  "oneway_samples": 933,
   "pedestrian_collisions": 0,
   "pedestrian_yield_events": 0,
   "penalty_score": 0,
@@ -42,5 +43,7 @@
   "teacher_rescue_miles": 0.0,
   "twoway_departure_pct": 0.0,
   "twoway_mean_lane_error_m": 0.0,
-  "twoway_samples": 0
+  "twoway_samples": 0,
+  "wrong_way_pct": 0.0,
+  "wrong_way_samples": 0
 }

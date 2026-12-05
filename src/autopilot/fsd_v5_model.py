@@ -581,7 +581,7 @@ class TeslaFSDv5Model(nn.Module):
         self.register_buffer("tl_wide_grid_u", guw.reshape(1, TL_HM_H * TL_HM_W))
         self.register_buffer("tl_wide_grid_v", gvw.reshape(1, TL_HM_H * TL_HM_W))
 
-        # 5. Ego Map/IMU MLP + 384-d Temporal GRU
+        # 5. Ego Map/IMU MLP + Dedicated Navigation/Route FiLM + Forward Ego-Corridor BEV Pool + 384-d GRU
         self.ego_proj = nn.Sequential(
             nn.Linear(EGO_STATE_DIM_V3, 96),
             nn.LayerNorm(96),
@@ -589,11 +589,57 @@ class TeslaFSDv5Model(nn.Module):
             nn.Linear(96, 96),
             nn.SiLU(inplace=True),
         )
+        # Explicit Navigation & Road-Rule Encoder (nav_cmd[3], dist_to_turn, lane_change[2], is_two_way, gps_10m[2], gps_25m[2] = 11 dims)
+        self.nav_encoder = nn.Sequential(
+            nn.Linear(11, 64),
+            nn.LayerNorm(64),
+            nn.SiLU(inplace=True),
+            nn.Linear(64, 64),
+            nn.LayerNorm(64),
+            nn.SiLU(inplace=True),
+        )
+        # Route-Conditioned FiLM modulations (zero-initialized so warm-start begins at exact v5.1 identity!)
+        self.nav_film_bev = nn.Linear(64, 192 * 2)
+        self.nav_film_h = nn.Linear(64, GRU_HIDDEN_DIM_V3 * 2)
+        self.nav_to_ego = nn.Linear(64, 96)
+        with torch.no_grad():
+            self.nav_film_bev.weight.zero_()
+            self.nav_film_bev.bias.zero_()
+            self.nav_film_h.weight.zero_()
+            self.nav_film_h.bias.zero_()
+            self.nav_to_ego.weight.zero_()
+            self.nav_to_ego.bias.zero_()
+
+        # High-Resolution Forward Ego-Corridor BEV Pool (rows 8..38 = z in [0..25m], cols 18..30 = x in [-5..+5m])
+        # Pooled into 3x3 static grid: [Far 16-25m, Mid 8-16m, Near 0-8m] x [Left Lane, Ego Lane, Right Lane]!
+        # Gives hazard/brake/steer exact meter-level awareness of cars, peds, animals, and double-yellow directly ahead!
+        self.corridor_d48_slim = nn.Sequential(
+            nn.Conv2d(64, 16, kernel_size=1, bias=False),
+            nn.BatchNorm2d(16),
+            nn.SiLU(inplace=True),
+        )
+        self.corridor_conv = nn.Sequential(
+            nn.Conv2d(16 + BEV_V5_CHANNELS, 32, kernel_size=3, padding=1, bias=False),
+            nn.BatchNorm2d(32),
+            nn.SiLU(inplace=True),
+        )
+        self.corridor_avg = nn.AvgPool2d(kernel_size=(10, 4), stride=(10, 4))  # 30x12 -> 3x3 (ONNX-native!)
+        self.corridor_max = nn.MaxPool2d(kernel_size=(10, 4), stride=(10, 4))  # 30x12 -> 3x3 (catches 1-cell actors!)
+        self.corridor_proj = nn.Sequential(
+            nn.Linear((32 * 2 + BEV_V5_CHANNELS) * 9, 96),
+            nn.LayerNorm(96),
+            nn.SiLU(inplace=True),
+        )
+        self.corridor_to_bev = nn.Linear(96, 192)
+        with torch.no_grad():
+            self.corridor_to_bev.weight.zero_()
+            self.corridor_to_bev.bias.zero_()
+
         # GRU input: vis_feat (256) + bev_policy_ctx (192) + tl_attended (48) + ego (96) = 592
         self.gru = nn.GRUCell(256 + 192 + 48 + 96, GRU_HIDDEN_DIM_V3)
         self.gru_norm = nn.LayerNorm(GRU_HIDDEN_DIM_V3)
 
-        # 6. World- & Motion-Conditioned Pure End-to-End Heads
+        # 6. World- & Motion-Conditioned Pure End-to-End Heads + Direct Navigation & Ego-Corridor Highway Residuals
         policy_in = GRU_HIDDEN_DIM_V3 + 192 + 48 + 96  # h_norm + bev_ctx + tl_attended + ego = 720
         self.tl_head = nn.Sequential(
             nn.Linear(48 + 1 + GRU_HIDDEN_DIM_V3, 128),
@@ -628,6 +674,58 @@ class TeslaFSDv5Model(nn.Module):
             nn.SiLU(inplace=True),
             nn.Linear(128, 3),
         )
+        # Zero-init direct Navigation + Ego-Corridor + Signal Highway residual heads (un-drownable route & safety path!)
+        # Decoupled Lateral (nav_steer_head) & Longitudinal (long_ctrl_head) pure neural heads:
+        #   - nav_steer_head sees nav_feat + corr_feat + ego[1:14] (no dead-stop speed shortcut!)
+        #   - long_ctrl_head sees [haz_prob, tgt_spd_norm, spd_err, tl_probs, corr_feat, nav_feat] directly
+        #     so braking ALWAYS obeys neural hazard/signal perception and green-light launches NEVER stall!
+        self.nav_wp_head = nn.Sequential(
+            nn.Linear(64 + 96 + EGO_STATE_DIM_V3, 128),
+            nn.LayerNorm(128),
+            nn.SiLU(inplace=True),
+            nn.Linear(128, NUM_WAYPOINTS * 2),
+        )
+        self.corridor_haz_head = nn.Sequential(
+            nn.Linear(96 + 64 + NUM_TL_CLASSES + 3, 96),
+            nn.LayerNorm(96),
+            nn.SiLU(inplace=True),
+            nn.Linear(96, 1),
+        )
+        # Causal Pure-Perception Target Speed Head: depends ONLY on vision/BEV/hazard/signal/nav —
+        # ZERO dependence on current speed_kmh or stale stopped GRU hidden state (eliminates dead-stop inertia!).
+        # Input: haz_prob(1) + tl_probs(3) + corr_feat(96) + nav_feat(64) + vis_feat(256) = 420
+        self.pure_spd_head = nn.Sequential(
+            nn.Linear(1 + NUM_TL_CLASSES + 96 + 64 + 256, 160),
+            nn.LayerNorm(160),
+            nn.SiLU(inplace=True),
+            nn.Dropout(dropout * 0.5),
+            nn.Linear(160, 64),
+            nn.SiLU(inplace=True),
+            nn.Linear(64, 1),
+        )
+        self.nav_steer_head = nn.Sequential(
+            nn.Linear(64 + 96 + (EGO_STATE_DIM_V3 - 1), 128),
+            nn.LayerNorm(128),
+            nn.SiLU(inplace=True),
+            nn.Dropout(dropout * 0.5),
+            nn.Linear(128, 64),
+            nn.SiLU(inplace=True),
+            nn.Linear(64, 1),
+        )
+        # Longitudinal neural head: haz_prob(1) + tgt_spd_norm(1) + spd_err(1) + tl_probs(3) + corr_feat(96) + nav_feat(64) = 166
+        self.long_ctrl_head = nn.Sequential(
+            nn.Linear(1 + 1 + 1 + NUM_TL_CLASSES + 96 + 64, 128),
+            nn.LayerNorm(128),
+            nn.SiLU(inplace=True),
+            nn.Dropout(dropout * 0.5),
+            nn.Linear(128, 64),
+            nn.SiLU(inplace=True),
+            nn.Linear(64, 2),
+        )
+        with torch.no_grad():
+            for h_mod in (self.nav_wp_head[-1], self.corridor_haz_head[-1], self.nav_steer_head[-1]):
+                h_mod.weight.zero_()
+                h_mod.bias.zero_()
         self.aux_steer_cls_head = nn.Linear(policy_in, NUM_STEER_CLASSES) if with_aux_steer_cls else None
 
     def _append_coord_channels(self, fmap: torch.Tensor) -> torch.Tensor:
@@ -730,7 +828,29 @@ class TeslaFSDv5Model(nn.Module):
         bev_vel_tanh = torch.tanh(bev_head_raw[:, 10:12])
         bev_raw = torch.cat([bev_occ_logits, bev_vel_tanh], dim=1)
         bev_mem_out = self.bev_mem_proj(d48)                      # [B, 24, 48, 48]
-        bev_ctx = self.bev_to_policy(e12)                         # [B, 192]
+        bev_ctx_raw = self.bev_to_policy(e12)                     # [B, 192]
+
+        # 1b. High-Res Forward Ego-Corridor BEV Pool (z in [0..25m], x in [-5..+5m] -> 3x3 [Near/Mid/Far x L/Ego/R])
+        bev_prob_map = torch.cat([torch.sigmoid(bev_occ_logits), bev_vel_tanh], dim=1)  # [B, 12, 48, 48]
+        corr_bev = bev_prob_map[:, :, 8:38, 18:30]                                      # [B, 12, 30, 12]
+        corr_d48 = self.corridor_d48_slim(d48[:, :, 8:38, 18:30])                       # [B, 16, 30, 12]
+        corr_c = self.corridor_conv(torch.cat([corr_d48, corr_bev], dim=1))             # [B, 32, 30, 12]
+        corr_feat = self.corridor_proj(
+            torch.cat(
+                [
+                    self.corridor_avg(corr_c).flatten(1),
+                    self.corridor_max(corr_c).flatten(1),
+                    self.corridor_max(corr_bev).flatten(1),
+                ],
+                dim=-1,
+            )
+        )  # [B, 96]
+
+        # 1c. Dedicated Navigation & Road-Rule Encoder + Route-Conditioned FiLM on BEV
+        nav_feat = self.nav_encoder(ego_state[:, 3:14])           # [B, 64]
+        gb_bev = self.nav_film_bev(nav_feat)
+        gamma_b, beta_b = gb_bev[:, :192], gb_bev[:, 192:]
+        bev_ctx = bev_ctx_raw * (1.0 + 0.5 * torch.tanh(gamma_b)) + beta_b + self.corridor_to_bev(corr_feat)
 
         # 2. 360-Deg Spatial Context + 2-Layer Cross-Camera Attention
         sp_map = self.spatial_conv(self._append_coord_channels(f_deep))
@@ -756,26 +876,45 @@ class TeslaFSDv5Model(nn.Module):
             tl_vis_prob,
         ) = self.encode_dual_cam_tl(images)
 
-        # 4. Ego MLP + 384-d GRUCell
-        ego_feat = self.ego_proj(ego_state)                       # [B, 96]
+        # 4. Ego MLP + Route-Injected 384-d GRUCell + Route-Conditioned FiLM on Temporal Memory
+        ego_feat = self.ego_proj(ego_state) + self.nav_to_ego(nav_feat)  # [B, 96]
         gru_in = torch.cat([vis_feat, bev_ctx, tl_attended, ego_feat], dim=-1)
         h_next = self.gru(gru_in, hidden_in)
-        h_norm = self.gru_norm(h_next)
+        h_norm_raw = self.gru_norm(h_next)
+        gb_h = self.nav_film_h(nav_feat)
+        gamma_h, beta_h = gb_h[:, :GRU_HIDDEN_DIM_V3], gb_h[:, GRU_HIDDEN_DIM_V3:]
+        h_norm = h_norm_raw * (1.0 + 0.5 * torch.tanh(gamma_h)) + beta_h
 
-        # 5. Pure End-to-End World- & Motion-Conditioned Heads
+        # 5. Pure End-to-End World-, Motion-, Navigation- & Ego-Corridor-Conditioned Heads
         # Pure-vision dual-cam TL logits dominate; GRU adds a gentle 0.30 temporal-smoothing residual!
-        tl_logits = tl_vision_logits + 0.30 * self.tl_head(torch.cat([tl_attended, tl_vis_prob, h_norm], dim=-1))
+        tl_logits = tl_vision_logits + 0.30 * self.tl_head(torch.cat([tl_attended, tl_vis_prob, h_norm_raw], dim=-1))
+        tl_probs = torch.softmax(tl_logits, dim=-1)
         policy_feat = torch.cat([h_norm, bev_ctx, tl_attended, ego_feat], dim=-1)
 
-        wps = self.waypoint_head(policy_feat).reshape(b, NUM_WAYPOINTS, 2)
-        tgt_speed = F.softplus(self.speed_head(policy_feat))
-        haz_logit = self.hazard_head(policy_feat)
+        wps = (
+            self.waypoint_head(policy_feat)
+            + self.nav_wp_head(torch.cat([nav_feat, corr_feat, ego_state], dim=-1))
+        ).reshape(b, NUM_WAYPOINTS, 2)
+        corr_spd_in = torch.cat([corr_feat, nav_feat, tl_probs, ego_state[:, 0:3]], dim=-1)
+        haz_logit = self.hazard_head(policy_feat) + self.corridor_haz_head(corr_spd_in)
+        haz_prob = torch.sigmoid(haz_logit)
+        # Pure perception + navigation target speed (ZERO current-speed / stale-stopped-GRU leak!)
+        pure_spd_in = torch.cat([haz_prob, tl_probs, corr_feat, nav_feat, vis_feat], dim=-1)
+        tgt_speed = F.softplus(self.pure_spd_head(pure_spd_in))
 
-        tl_probs = torch.softmax(tl_logits, dim=-1)
-        raw_ctrl = self.control_head(torch.cat([policy_feat, tl_probs], dim=-1))
-        steer = torch.tanh(raw_ctrl[:, 0:1])
-        throttle = torch.sigmoid(raw_ctrl[:, 1:2])
-        brake = torch.sigmoid(raw_ctrl[:, 2:3])
+        base_ctrl = self.control_head(torch.cat([policy_feat, tl_probs], dim=-1))
+        # Lateral steering: base policy + dedicated Navigation/Corridor steering highway
+        steer_raw = base_ctrl[:, 0:1] + self.nav_steer_head(torch.cat([nav_feat, corr_feat, ego_state[:, 1:14]], dim=-1))
+        # Longitudinal throttle/brake: 100% causally driven by neural hazard, target speed, speed error & signal state!
+        tgt_spd_norm = (tgt_speed / 12.0).clamp(0.0, 1.5)
+        cur_spd_norm = ego_state[:, 0:1] * (60.0 / (3.6 * 12.0))
+        spd_err = tgt_spd_norm - cur_spd_norm
+        long_in = torch.cat([haz_prob, tgt_spd_norm, spd_err, tl_probs, corr_feat, nav_feat], dim=-1)
+        thr_brk_raw = self.long_ctrl_head(long_in)
+
+        steer = torch.tanh(steer_raw)
+        throttle = torch.sigmoid(thr_brk_raw[:, 0:1])
+        brake = torch.sigmoid(thr_brk_raw[:, 1:2])
         controls = torch.cat([steer, throttle, brake], dim=-1)
 
         aux_s = self.aux_steer_cls_head(policy_feat) if self.aux_steer_cls_head is not None else None

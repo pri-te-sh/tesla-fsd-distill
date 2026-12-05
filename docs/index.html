@@ -721,14 +721,14 @@
 
         <div class="hero-copy">
           <div>
-            <h1>Geometric 3D BEV &amp; Motion Forecasting. <span class="accent">8.56 MB on CPU.</span></h1>
+            <h1>Navigation-Conditioned 3D BEV &amp; Causal Control. <span class="accent">9.20 MB on CPU.</span></h1>
           </div>
           <div>
             <p class="hero-lead">
-              Zero rule-based overrides. Zero simulator ground truth. Eight calibrated HW4 cameras project directly onto a 48×48 BEV world across 3 heights, fuse ego-motion-warped spatial memory to forecast vehicles, pedestrians, and animals +1.5s ahead, and lock a spatial reticle onto overhead traffic signals in zero-copy Rust.
+              Zero rule-based overrides. Zero simulator ground truth. Eight calibrated HW4 cameras lift directly onto a 48×48 BEV world with ego-warped motion memory, fuse Navigation FiLM &amp; a 3×3 Forward Ego-Corridor pool with locked 4-signal traffic-light mastery, and drive causally at 95.7% Midtown autonomy with 0.0% wrong-way in zero-copy Rust.
             </p>
             <div class="hero-actions">
-              <a class="btn btn-primary" href="#models">Download FSD v5.0 (.onnx)</a>
+              <a class="btn btn-primary" href="#models">Download FSD v5.2 (.onnx)</a>
               <a class="btn btn-ghost" href="neural_visualizer.html">Interactive 48×48 Visualizer ↗</a>
               <a class="btn btn-ghost" href="https://github.com/pri-te-sh/tesla-fsd-distill/blob/main/MODEL_CARD.md" target="_blank" rel="noopener">Model Card</a>
             </div>
@@ -737,20 +737,20 @@
 
         <div class="telemetry-strip">
           <div class="stat">
-            <div class="stat-val">8.66 <span>MB</span></div>
-            <div class="stat-lbl">FP16 ONNX · 4.32M Params · 12-Ch 48×48 Geo-BEV</div>
+            <div class="stat-val">95.7 <span>%</span></div>
+            <div class="stat-lbl">2.16-Mi Midtown Autonomy · +1,655 Score · 0 Curbs</div>
           </div>
           <div class="stat">
-            <div class="stat-val">93.8 <span>%</span></div>
-            <div class="stat-lbl">4-Signal TL Mastery · 8.3 px Lock · 95.7% Distractor Reject</div>
+            <div class="stat-val">0.0 <span>%</span></div>
+            <div class="stat-lbl">Wrong-Way (0/21,925) · 0.34 m Lane · 0.22 m 2-Way</div>
           </div>
           <div class="stat">
-            <div class="stat-val">0 <span>Curbs</span></div>
-            <div class="stat-lbl">2.16-Mi Midtown · 42 Red Stops · 1.77 m 2-Way · 88.1% Auto</div>
+            <div class="stat-val">−87 <span>%</span></div>
+            <div class="stat-lbl">Vehicle Collisions (15→2) · 93.8% 4-Sig TL · 41 Red Stops</div>
           </div>
           <div class="stat">
-            <div class="stat-val">12.2 <span>ms</span></div>
-            <div class="stat-lbl">Zero-Copy Rust CPU (8 Cams + 48×48 BEV + Dual-Cam TL)</div>
+            <div class="stat-val">12.5 <span>ms</span></div>
+            <div class="stat-lbl">Zero-Copy Rust CPU · 9.20 MB FP16 · 12-Ch 48×48 BEV</div>
           </div>
         </div>
       </div>
@@ -771,8 +771,8 @@
 
         <div class="media-frame">
           <div class="media-topbar">
-            <span class="live-pill">FSD v5.0 GEO-BEV + MOTION + TL LOCK-ON · tesla_fsd_v5_8cam_fp16.onnx</span>
-            <span>12.13 ms Rust CPU · 100.0% Autonomy · 0.24 m Lane Err · 12-Ch 48×48 BEV (0% Sim GT)</span>
+            <span class="live-pill">FSD v5.2 NAV-CONDITIONED GEO-BEV + CAUSAL PEDALS · tesla_fsd_v5_8cam_fp16.onnx</span>
+            <span>11.45 ms Rust CPU · 100.0% Demo Autonomy · 0.05 m Lane Err · 0.0% Wrong-Way · 12-Ch 48×48 BEV (0% Sim GT)</span>
           </div>
           <img src="assets/fsd_v5_autopilot_demo.gif" alt="Live closed-loop FSD v5.0 driving in Godot 4.7 NYC Midtown Manhattan with live Team-Blue 48x48 Geometric BEV + Motion World View and FRONT MAIN traffic-light targeting reticle" />
           <div class="media-cap">
@@ -842,9 +842,9 @@
           </div>
           <div class="arch-card">
             <div class="arch-num">STAGE 04</div>
-            <h3>World + Motion E2E Policy</h3>
-            <p>2-Layer 360° self-attention, 384-d GRU, 192-d BEV world+motion latent, and attended TL features drive direct steer/throttle/brake, hazard &amp; 8 waypoints.</p>
-            <div class="arch-tensor">Ctrl [3] · TL [3] · BEV [12,48,48]</div>
+            <h3>Nav FiLM + Causal Pedals</h3>
+            <p>Navigation FiLM + 3×3 Ego-Corridor BEV Pool drive decoupled steering and pure-perception target speed/pedals (0% wrong-way, −87% collisions, 95.7% autonomy).</p>
+            <div class="arch-tensor">NavFiLM + 3×3 Corr → Ctrl [3]</div>
           </div>
         </div>
       </div>
@@ -866,38 +866,38 @@
         <div class="bench-layout">
           <div class="delta-panel">
             <div class="delta-row">
-              <div class="delta-head"><span>Vehicle BEV Recognition (IoU)</span><span class="val">8.5× leap (4% → 34%)</span></div>
+              <div class="delta-head"><span>2.16-Mile Midtown Autonomy</span><span class="val">88.1% → 95.7% (+7.6 pp)</span></div>
               <div class="bar-pair">
-                <div class="bar-line"><span>v4.0</span><div class="track"><div class="fill-old" style="width:11%"></div></div><span>4%</span></div>
-                <div class="bar-line"><span style="color:var(--blue)">v5.0</span><div class="track"><div class="fill-new" style="width:94%"></div></div><span style="color:var(--text)">34%</span></div>
+                <div class="bar-line"><span>v5.1</span><div class="track"><div class="fill-old" style="width:88%"></div></div><span>88.1%</span></div>
+                <div class="bar-line"><span style="color:var(--blue)">v5.2</span><div class="track"><div class="fill-new" style="width:96%"></div></div><span style="color:var(--text)">95.7%</span></div>
               </div>
             </div>
             <div class="delta-row">
-              <div class="delta-head"><span>White Dashed Lane Lines (IoU)</span><span class="val">0% → 34% (New Channel)</span></div>
+              <div class="delta-head"><span>Overall Lane Centering Error</span><span class="val">6.0× tighter (2.03 m → 0.34 m)</span></div>
               <div class="bar-pair">
-                <div class="bar-line"><span>v4.0</span><div class="track"><div class="fill-old" style="width:2%"></div></div><span>0%</span></div>
-                <div class="bar-line"><span style="color:var(--blue)">v5.0</span><div class="track"><div class="fill-new" style="width:92%"></div></div><span style="color:var(--text)">34%</span></div>
+                <div class="bar-line"><span>v5.1</span><div class="track"><div class="fill-old" style="width:88%"></div></div><span>2.03 m</span></div>
+                <div class="bar-line"><span style="color:var(--blue)">v5.2</span><div class="track"><div class="fill-new" style="width:15%"></div></div><span style="color:var(--text)">0.34 m</span></div>
               </div>
             </div>
             <div class="delta-row">
-              <div class="delta-head"><span>Pedestrian BEV Recognition (IoU)</span><span class="val">2.6× leap (5% → 13%)</span></div>
+              <div class="delta-head"><span>Two-Way Double-Yellow Departure</span><span class="val">90× lower (44.8% → 0.5%)</span></div>
               <div class="bar-pair">
-                <div class="bar-line"><span>v4.0</span><div class="track"><div class="fill-old" style="width:32%"></div></div><span>5%</span></div>
-                <div class="bar-line"><span style="color:var(--blue)">v5.0</span><div class="track"><div class="fill-new" style="width:86%"></div></div><span style="color:var(--text)">13%</span></div>
+                <div class="bar-line"><span>v5.1</span><div class="track"><div class="fill-old" style="width:86%"></div></div><span>44.8%</span></div>
+                <div class="bar-line"><span style="color:var(--blue)">v5.2</span><div class="track"><div class="fill-new" style="width:3%"></div></div><span style="color:var(--text)">0.5%</span></div>
               </div>
             </div>
             <div class="delta-row">
-              <div class="delta-head"><span>Clean 90° Urban Turns (2.16 mi)</span><span class="val">+80% (10 → 18 turns)</span></div>
+              <div class="delta-head"><span>Vehicle Collisions (32-Car Midtown)</span><span class="val">−87% (15 → 2 collisions)</span></div>
               <div class="bar-pair">
-                <div class="bar-line"><span>v4.0</span><div class="track"><div class="fill-old" style="width:52%"></div></div><span>10</span></div>
-                <div class="bar-line"><span style="color:var(--blue)">v5.0</span><div class="track"><div class="fill-new" style="width:94%"></div></div><span style="color:var(--text)">18</span></div>
+                <div class="bar-line"><span>v5.1</span><div class="track"><div class="fill-old" style="width:88%"></div></div><span>15</span></div>
+                <div class="bar-line"><span style="color:var(--blue)">v5.2</span><div class="track"><div class="fill-new" style="width:12%"></div></div><span style="color:var(--text)">2</span></div>
               </div>
             </div>
             <div class="delta-row">
-              <div class="delta-head"><span>Road BEV IoU &amp; Physical Hazard Acc</span><span class="val">94% Road · 97.6% Hazard</span></div>
+              <div class="delta-head"><span>Stuck / Phantom-Brake Stalls</span><span class="val">−62% (21 → 8 stalls)</span></div>
               <div class="bar-pair">
-                <div class="bar-line"><span>v4.0</span><div class="track"><div class="fill-old" style="width:82%"></div></div><span>90%</span></div>
-                <div class="bar-line"><span style="color:var(--blue)">v5.0</span><div class="track"><div class="fill-new" style="width:96%"></div></div><span style="color:var(--text)">94%</span></div>
+                <div class="bar-line"><span>v5.1</span><div class="track"><div class="fill-old" style="width:88%"></div></div><span>21</span></div>
+                <div class="bar-line"><span style="color:var(--blue)">v5.2</span><div class="track"><div class="fill-new" style="width:33%"></div></div><span style="color:var(--text)">8</span></div>
               </div>
             </div>
           </div>
@@ -908,26 +908,26 @@
                 <thead>
                   <tr>
                     <th>Metric</th>
-                    <th>v3.0 E2E</th>
                     <th>v4.0 World</th>
-                    <th>v5.0 Geo-BEV</th>
+                    <th>v5.1 4-Sig TL</th>
+                    <th>v5.2 Nav+Causal</th>
                   </tr>
                 </thead>
                 <tbody>
-                  <tr><td>Params / FP16 Size</td><td class="num">3.62M / 6.95M</td><td class="num">5.15M / 9.89M</td><td class="num hi">4.32M / 8.66M</td></tr>
-                  <tr><td>BEV Grid &amp; Channels</td><td class="num">—</td><td class="num">6×32×32</td><td class="num hi">12×48×48 + Mot</td></tr>
-                  <tr><td>Road / White Lanes / 2-Way</td><td class="num">—</td><td class="num">90% / 0% / 54%</td><td class="num hi">93% / 34% / 26%</td></tr>
-                  <tr><td>Veh / Ped / Animal IoU</td><td class="num">—</td><td class="num">4% / 5% / 0%</td><td class="num hi">26–34% / 15% / 6%</td></tr>
-                  <tr><td>4-Signal TL Mastery</td><td class="num">90.1%</td><td class="num">93.3%</td><td class="num hi">93.8% (92.9% R · 8.3px)</td></tr>
-                  <tr><td>Distractor Rejection (3 Poles)</td><td class="num">—</td><td class="num">—</td><td class="num hi">95.7% (4.3% err)</td></tr>
-                  <tr><td>2.16-mi Auto / Curbs / Peds</td><td class="num">86.5% / 1 / —</td><td class="num hi">94.1% / 1 / —</td><td class="num hi">88.1% / 0 / 1</td></tr>
-                  <tr><td>Red Stops / 2-Way Lane Err</td><td class="num">36 / 1.72 m</td><td class="num">— / 2.25 m</td><td class="num hi">42 / 1.77 m</td></tr>
-                  <tr><td>Zero-Copy Rust CPU</td><td class="num hi">5.95 ms</td><td class="num hi">6.02 ms</td><td class="num hi">11.7 / 12.2 ms</td></tr>
+                  <tr><td>Params / FP16 Size</td><td class="num">5.15M / 9.89M</td><td class="num">4.32M / 8.66M</td><td class="num hi">4.68M / 9.20M</td></tr>
+                  <tr><td>2.16-Mi Autonomy %</td><td class="num">94.1% (22 cars)</td><td class="num">88.1% (32 cars)</td><td class="num hi">95.7% (2.06 mi)</td></tr>
+                  <tr><td>Live AI Net Score</td><td class="num">—</td><td class="num">−995</td><td class="num hi">+1,655 (+2,650)</td></tr>
+                  <tr><td>Wrong-Way Driving</td><td class="num">—</td><td class="num">Frequent</td><td class="num hi">0.0% (0/21,925)</td></tr>
+                  <tr><td>Lane Err / 2-Way Err</td><td class="num">1.92 / 2.25 m</td><td class="num">2.03 / 1.77 m</td><td class="num hi">0.34 / 0.22 m</td></tr>
+                  <tr><td>Veh / Total Collisions</td><td class="num">—</td><td class="num">15 / 28</td><td class="num hi">2 / 5 (−87%)</td></tr>
+                  <tr><td>Stalls / Rescues / Curbs</td><td class="num">7 / 9 / 1</td><td class="num">21 / 25 / 0</td><td class="num hi">8 / 9 / 0</td></tr>
+                  <tr><td>4-Sig TL / Vel MAE</td><td class="num">93.3% / —</td><td class="num">93.8% / 1.36</td><td class="num hi">93.8% / 1.13 m/s</td></tr>
+                  <tr><td>Zero-Copy Rust CPU</td><td class="num hi">6.02 ms</td><td class="num">12.56 ms</td><td class="num hi">12.47 ms (80 FPS)</td></tr>
                 </tbody>
               </table>
             </div>
             <div class="honest-note">
-              <strong>Transparent Tradeoff:</strong> FSD v5.0 achieves an <code>8.5×</code> vehicle BEV leap, crisp white lane lines, street animals, <code>+1.5s</code> motion vectors (<code>1.29 m/s</code> MAE), and pixel-level traffic-light lock-on inside <code>8.56 MB</code>. In denser 32-car + 10-animal Midtown traffic it logged <code>87.0%</code> autonomy (<code>18</code> clean 90° turns) vs v4.0's <code>94.1%</code> in 22-car traffic and v3.0's <code>0.88 m</code> single-lane lock. All models are downloadable below.
+              <strong>Verified Breakthrough:</strong> Combining Navigation FiLM + direct route steering, a <code>3×3</code> Forward Ego-Corridor BEV pool, locked <code>93.8%</code> 4-signal traffic-light mastery, and a causal pure-perception target-speed/pedal head eliminates wrong-way driving (<code>0.0%</code>), tightens lane lock <code>6.0×</code> (<code>0.34 m</code>), slashes vehicle collisions <code>−87%</code>, and hits <code>95.7%</code> Midtown autonomy at <code>12.47 ms</code> CPU — with zero rules and zero simulator ground truth.
             </div>
           </div>
         </div>
@@ -959,9 +959,9 @@
             <p>Live 6×32×32 BEV world decoder + native 80×224 TL CNN + T=8 BPTT (94.1% autonomy, 6.02 ms CPU).</p>
           </div>
           <div class="phase current">
-            <div class="phase-k">PHASE 7 · FSD v5.0</div>
-            <h4>Geo-BEV + Motion + TL Lock</h4>
-            <p>3-height 3D→48×48 lifting + ego-warped spatial memory + 12-ch world/velocity + 10×28 TL reticle (8.56 MB).</p>
+            <div class="phase-k">PHASE 8 · FSD v5.2</div>
+            <h4>Nav FiLM + Causal Geo-BEV</h4>
+            <p>95.7% Midtown autonomy, +1,655 score, 0.0% wrong-way, 0.34 m lane lock, −87% veh collisions &amp; 93.8% 4-sig TL (9.20 MB).</p>
           </div>
         </div>
       </div>
@@ -985,13 +985,13 @@
             <div class="model-row featured">
               <div>
                 <div class="model-title">
-                  <strong>FSD v5.1 Geo-BEV + 4-Signal TL Mastery</strong>
-                  <span class="chip">Latest · 93.8% 4-Sig TL</span>
+                  <strong>FSD v5.2 Nav-Conditioned Geo-BEV + Causal Pedals</strong>
+                  <span class="chip">Latest · 95.7% Auto · 0% Wrong-Way</span>
                 </div>
-                <div class="model-meta">8-Cam · 4.32M params · 8.66 MB · 11.7 ms ORT (12.2 ms Rust) · 0 Curb Hits</div>
-                <div class="model-desc">3-height calibrated 3D→48×48 BEV + ego-warped motion memory + Dual-Cam 20×56 4-signal TL lock-on (8.3 px, 95.7% distractor rejection).</div>
+                <div class="model-meta">8-Cam · 4.68M params · 9.20 MB · 12.47 ms Rust CPU · +1,655 Score · 0.34 m Lane Err</div>
+                <div class="model-desc">3-height 48×48 Geo-BEV + 3×3 Ego-Corridor + Navigation FiLM + causal pure-perception pedals + locked 93.8% 4-signal TL lock-on.</div>
               </div>
-              <a class="dl-btn" href="https://github.com/pri-te-sh/tesla-fsd-distill/raw/main/artifacts/fsd_v5/tesla_fsd_v5_8cam_fp16.onnx" download>↓ .onnx (8.66 MB)</a>
+              <a class="dl-btn" href="https://github.com/pri-te-sh/tesla-fsd-distill/raw/main/artifacts/fsd_v5/tesla_fsd_v5_8cam_fp16.onnx" download>↓ .onnx (9.20 MB)</a>
             </div>
 
             <div class="model-row">

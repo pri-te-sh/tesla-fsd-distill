@@ -223,23 +223,26 @@ func _recompute_route_from_car() -> void:
 		return
 	var fwd: Vector3 = car.global_transform.basis.z
 	fwd.y = 0.0
+	if fwd.length() > 0.05:
+		fwd = fwd.normalized()
 	start_node_id = graph.find_nearest_node_for_heading(car.global_position, fwd)
 	if start_node_id == destination_node_id:
 		_pick_next_landmark_destination()
 		return
 
-	var res: Dictionary = graph.compute_route(start_node_id, destination_node_id, lane_idx)
+	var res: Dictionary = graph.compute_route(start_node_id, destination_node_id, lane_idx, fwd)
 	if res.is_empty() or res["polyline"].size() < 2:
 		return
 
-	# Prepend car's current position cleanly into raw_pts[0] if mid-block so lane_err never
-	# spikes to 20-50m while approaching the first intersection node!
+	# Prepend car's current position cleanly into raw_pts[0] ONLY when raw_pts[0] is ahead of the car!
 	var raw_pts: Array[Vector3] = res["polyline"]
 	var car_p := Vector3(car.global_position.x, 0.02, car.global_position.z)
-	var d_start: float = car_p.distance_to(raw_pts[0])
+	var to_first: Vector3 = raw_pts[0] - car_p
+	to_first.y = 0.0
+	var d_start: float = to_first.length()
 	var stitched: Array[Vector3] = []
 	var added_n: int = 0
-	if d_start > 3.0 and d_start < 120.0:
+	if d_start > 3.0 and d_start < 120.0 and (fwd.length_squared() < 0.01 or to_first.normalized().dot(fwd) > -0.15):
 		var steps: int = maxi(1, int(ceilf(d_start / 2.5)))
 		for k in range(steps):
 			stitched.append(car_p.lerp(raw_pts[0], float(k) / float(steps)))
@@ -407,6 +410,54 @@ func _update_navigation_guidance() -> void:
 
 	next_nav_cmd = forced_nav_cmd if (forced_nav_cmd in [-1, 0, 1]) else chosen_cmd
 	next_turn_text = turn_str
+
+
+func is_going_wrong_way() -> bool:
+	## True when ego heading opposes the legal A* route direction (>110 deg) OR crosses left of a two-way centerline.
+	if car == null or nav_route_pts.size() < 2:
+		return false
+	var fwd: Vector3 = car.global_transform.basis.z
+	fwd.y = 0.0
+	if fwd.length() < 0.1:
+		return false
+	fwd = fwd.normalized()
+	var ri: int = clampi(_route_i, 0, nav_route_pts.size() - 2)
+	var seg: Vector3 = nav_route_pts[ri + 1] - nav_route_pts[ri]
+	seg.y = 0.0
+	if seg.length() > 0.1 and fwd.dot(seg.normalized()) < -0.35:
+		return true
+	# Two-way double-yellow centerline crossing check: signed lateral offset relative to street center
+	if is_current_road_twoway and graph != null and graph.loaded and not nav_edge_ids.is_empty():
+		var p2 := Vector2(car.global_position.x, car.global_position.z)
+		var best_d2: float = 1e18
+		var best_signed_lat: float = 0.0
+		var best_tw: bool = false
+		for eid in nav_edge_ids:
+			var ed_c: Dictionary = graph.edges[int(eid)]
+			var pts_c: Array[Vector3] = ed_c["pts"]
+			for k in range(pts_c.size() - 1):
+				var a := Vector2(pts_c[k].x, pts_c[k].z)
+				var b := Vector2(pts_c[k + 1].x, pts_c[k + 1].z)
+				var ab: Vector2 = b - a
+				var l2: float = ab.length_squared()
+				if l2 < 1e-4:
+					continue
+				var t: float = clampf((p2 - a).dot(ab) / l2, 0.0, 1.0)
+				var proj: Vector2 = a + ab * t
+				var d2: float = p2.distance_squared_to(proj)
+				if d2 < best_d2:
+					best_d2 = d2
+					best_tw = (int(ed_c["oneway"]) == 0)
+					# Align street tangent with car's legal route direction
+					var d_vec: Vector2 = ab / sqrt(l2)
+					if d_vec.dot(Vector2(seg.x, seg.z).normalized()) < 0.0:
+						d_vec = -d_vec
+					# Right-hand perpendicular in Godot XZ (+right = (-dz, dx))
+					var r_vec := Vector2(-d_vec.y, d_vec.x)
+					best_signed_lat = (p2 - proj).dot(r_vec)
+		if best_tw and best_signed_lat < -0.65:
+			return true
+	return false
 
 
 func compute_lane_error_m() -> float:
@@ -688,6 +739,25 @@ func step_expert(delta: float, apply_dagger_noise: bool = false) -> Dictionary:
 		elif u_spd < -0.05:
 			clean_brk = clampf((-u_spd - 0.05) * 0.60, 0.0, 0.85)
 
+	# Classify current route segment one-way vs two-way using exact segment distance BEFORE perturbation logic!
+	is_current_road_twoway = false
+	if graph != null and graph.loaded and not nav_edge_ids.is_empty():
+		var p2_tw := Vector2(car.global_position.x, car.global_position.z)
+		var best_ed_d: float = 1e18
+		for eid in nav_edge_ids:
+			var ed_c: Dictionary = graph.edges[int(eid)]
+			var pts_c: Array[Vector3] = ed_c["pts"]
+			for k in range(pts_c.size() - 1):
+				var a := Vector2(pts_c[k].x, pts_c[k].z)
+				var b := Vector2(pts_c[k + 1].x, pts_c[k + 1].z)
+				var ab: Vector2 = b - a
+				var l2: float = ab.length_squared()
+				var proj: Vector2 = a + ab * clampf((p2_tw - a).dot(ab) / maxf(l2, 1e-4), 0.0, 1.0)
+				var dc: float = p2_tw.distance_squared_to(proj)
+				if dc < best_ed_d:
+					best_ed_d = dc
+					is_current_road_twoway = (int(ed_c["oneway"]) == 0)
+
 	# 4. Gentle, realistic DAgger lane-offset perturbation (NEVER violently yanks car sideways or crosses double-yellow!)
 	var act_steer: float = clean_steer
 	is_perturbing = false
@@ -704,19 +774,6 @@ func step_expert(delta: float, apply_dagger_noise: bool = false) -> Dictionary:
 				# On two-way streets, NEVER drift left into oncoming traffic across the double-yellow line!
 				var sign_dir: float = 1.0 if is_current_road_twoway else (-1.0 if _rng.randf() < 0.5 else 1.0)
 				_noise_steer = sign_dir * _rng.randf_range(0.08, 0.14)
-
-	# Classify current route segment one-way vs two-way (standard map metadata for FSD v3.0!)
-	is_current_road_twoway = false
-	if graph != null and graph.loaded and not nav_edge_ids.is_empty():
-		var best_ed_d: float = 1e9
-		for eid in nav_edge_ids:
-			var ed_c: Dictionary = graph.edges[int(eid)]
-			var pts_c: Array[Vector3] = ed_c["pts"]
-			var mid_c: Vector3 = pts_c[pts_c.size() / 2]
-			var dc: float = car.global_position.distance_squared_to(mid_c)
-			if dc < best_ed_d:
-				best_ed_d = dc
-				is_current_road_twoway = (int(ed_c["oneway"]) == 0)
 
 	# Ground-truth upcoming traffic signal state (0=green/none, 1=yellow, 2=red) for v3.0 vision training
 	var tl_state: int = 0

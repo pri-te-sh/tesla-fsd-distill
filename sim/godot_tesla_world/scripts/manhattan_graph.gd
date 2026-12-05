@@ -466,12 +466,18 @@ func _lane_offset_for_edge(ed: Dictionary, lane_idx: int = 0) -> float:
 			return -clampf(w * 0.31, 1.6, half_w - 1.45) if w >= 12.8 else 0.0
 
 
-func compute_route(start_node: int, goal_node: int, lane_idx: int = 0) -> Dictionary:
+func compute_route(start_node: int, goal_node: int, lane_idx: int = 0, init_heading: Vector3 = Vector3.ZERO) -> Dictionary:
 	## Directed A* shortest-path search over real Midtown Manhattan street network!
+	## When `init_heading` is non-zero, heavily penalizes 180-deg backwards U-turns on the first edge.
 	if not loaded or start_node < 0 or start_node >= nodes.size() or goal_node < 0 or goal_node >= nodes.size():
 		return {}
 	if start_node == goal_node:
 		return {"node_ids": [start_node], "edge_ids": [], "polyline": [nodes[start_node]["pos"]], "turns": [], "total_dist_m": 0.0}
+
+	var init_h := Vector3(init_heading.x, 0.0, init_heading.z)
+	var has_init_h: bool = init_h.length_squared() > 0.01
+	if has_init_h:
+		init_h = init_h.normalized()
 
 	var goal_pos: Vector3 = nodes[goal_node]["pos"]
 	var open_set: Array[int] = [start_node]
@@ -503,6 +509,14 @@ func compute_route(start_node: int, goal_node: int, lane_idx: int = 0) -> Dictio
 				continue
 			var nxt: int = int(nb["to"])
 			var step_cost: float = float(nb["cost"])
+			# Prevent impossible 180-deg backwards first edges when starting/rerouting mid-drive!
+			if has_init_h and cur == start_node:
+				var e_dir: Vector3 = nodes[nxt]["pos"] - nodes[cur]["pos"]
+				e_dir.y = 0.0
+				if e_dir.length_squared() > 0.01:
+					var h_dot: float = e_dir.normalized().dot(init_h)
+					if h_dot < -0.30:
+						step_cost += 600.0
 			# Small turn smoothness preference when continuing straight along the same street
 			if came_edge.has(cur):
 				var prev_e: Dictionary = edges[int(came_edge[cur])]

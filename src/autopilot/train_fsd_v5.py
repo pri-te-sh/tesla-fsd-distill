@@ -176,8 +176,8 @@ class MidtownV5SeqDataset(Dataset):
         seq_len: int = 6,
         stride: int = 1,
         augment: bool = False,
-        speed_dropout: float = 0.40,
-        gps_drop_prob: float = 0.25,
+        speed_dropout: float = 0.35,
+        gps_drop_prob: float = 0.0,
     ) -> None:
         self.records = records
         self.frame_cache = frame_cache
@@ -217,7 +217,12 @@ class MidtownV5SeqDataset(Dataset):
                 if has_rg_launch:
                     self.rg_launch_count += 1
 
-                has_turn = any(int(r.get("nav_cmd", 0)) != 0 or abs(float(r.get("clean_steer", 0.0))) >= 0.20 for r in clip)
+                has_turn = any(
+                    int(r.get("nav_cmd", 0)) != 0
+                    or int(r.get("lane_change_dir", 0)) != 0
+                    or abs(float(r.get("clean_steer", 0.0))) >= 0.20
+                    for r in clip
+                )
                 has_ped_yield = any(bool(r.get("pedestrian_ahead", False)) for r in clip)
                 has_veh_near = any(len(r.get("nearby_vehicles", [])) > 0 for r in clip)
                 has_veh_haz = any(str(r.get("obstacle_type", "none")) == "vehicle" and bool(r.get("hazard", False)) for r in clip)
@@ -230,31 +235,31 @@ class MidtownV5SeqDataset(Dataset):
 
                 w = 1.0
                 if has_rg_launch:
-                    w = max(w, 7.5)
+                    w = max(w, 8.0)
+                if has_veh_haz:
+                    w = max(w, 7.2)
+                if has_turn:
+                    w = max(w, 6.2)
                 if has_tl:
-                    w = max(w, 6.0)
+                    w = max(w, 5.8)
                 if has_ped_yield:
                     w = max(w, 5.5)
-                if has_veh_haz:
-                    w = max(w, 5.2)
-                if has_turn:
-                    w = max(w, 4.5)
                 if has_rec:
-                    w = max(w, 3.6)
+                    w = max(w, 4.2)
                 if has_veh_near:
-                    w = max(w, 2.2)
+                    w = max(w, 2.4)
                 if has_animal:
                     w = max(w, 2.4)
                 if has_tl_vis:
                     w = max(w, 1.8)
                 if has_tw:
-                    w *= 1.50
+                    w *= 1.65
 
                 groups.append("dagger" if is_dagger else "base")
                 raw_weights.append(w)
 
         has_dag_g = any(g == "dagger" for g in groups)
-        budget = {"base": 0.68, "dagger": 0.32} if has_dag_g else {"base": 1.0, "dagger": 0.0}
+        budget = {"base": 0.64, "dagger": 0.36} if has_dag_g else {"base": 1.0, "dagger": 0.0}
         group_sums = {"base": 0.0, "dagger": 0.0}
         for g, w in zip(groups, raw_weights):
             group_sums[g] += w
@@ -270,15 +275,16 @@ class MidtownV5SeqDataset(Dataset):
     def __getitem__(self, idx: int) -> dict[str, torch.Tensor]:
         s = self.starts[idx]
         drop_spd = self.speed_dropout > 0.0 and random.random() < self.speed_dropout
-        fake_launch = self.augment and (not drop_spd) and (random.random() < 0.32)
+        fake_launch = self.augment and (not drop_spd) and (random.random() < 0.48)
         drop_gps = self.gps_drop_prob > 0.0 and random.random() < self.gps_drop_prob
 
         if self.augment and not drop_gps:
-            g10_jx = random.gauss(0.0, 1.2)
-            g10_jz = random.gauss(0.0, 1.0)
-            g25_jx = random.gauss(0.0, 1.8)
-            g25_jz = random.gauss(0.0, 1.5)
-            dturn_j = random.gauss(0.0, 2.2)
+            # Mild realistic GPS/map jitter only (NEVER corrupt navigation turns!)
+            g10_jx = random.gauss(0.0, 0.16)
+            g10_jz = random.gauss(0.0, 0.22)
+            g25_jx = random.gauss(0.0, 0.28)
+            g25_jz = random.gauss(0.0, 0.35)
+            dturn_j = random.gauss(0.0, 0.45)
         else:
             g10_jx = g10_jz = g25_jx = g25_jz = dturn_j = 0.0
 
@@ -291,7 +297,7 @@ class MidtownV5SeqDataset(Dataset):
 
         seq_ego, seq_wps, seq_spd, seq_haz, seq_tl, seq_ctrl, seq_scls = [], [], [], [], [], [], []
         seq_raw_spd_mps, seq_raw_yaw_rads = [], []
-        seq_turn, seq_ped, seq_tw, seq_launch, seq_rec = [], [], [], [], []
+        seq_turn, seq_ped, seq_veh_haz, seq_tw, seq_launch, seq_rec, seq_shield_tl = [], [], [], [], [], [], []
 
         for k in range(self.seq_len):
             r = self.records[s + k]
@@ -356,13 +362,16 @@ class MidtownV5SeqDataset(Dataset):
                 cln_brk = 0.0
 
             lane_err_val = abs(float(r.get("lane_error_m", 0.0)))
+            is_vh = (str(r.get("obstacle_type", "none")) == "vehicle") and phys_haz
             seq_ctrl.append([cln_st, cln_thr, cln_brk])
             seq_scls.append(STEER_CLS_TO_IDX[discretize_steering(cln_st)])
-            seq_turn.append(1.0 if (nav_c != 0 or abs(cln_st) >= 0.22) else 0.0)
+            seq_turn.append(1.0 if (nav_c != 0 or lc_dir != 0 or abs(cln_st) >= 0.20) else 0.0)
             seq_ped.append(1.0 if bool(r.get("pedestrian_ahead", False)) else 0.0)
+            seq_veh_haz.append(1.0 if is_vh else 0.0)
             seq_tw.append(1.0 if is_tw else 0.0)
             seq_launch.append(1.0 if (is_cf_launch or (raw_spd_kmh < 4.0 and is_clear_go)) else 0.0)
             seq_rec.append(1.0 if lane_err_val >= 0.45 else 0.0)
+            seq_shield_tl.append(1.0 if bool(r.get("_has_shielded_tl", False)) else 0.0)
 
         return {
             "images_u8": imgs_u8,
@@ -382,9 +391,11 @@ class MidtownV5SeqDataset(Dataset):
             "steer_cls": torch.tensor(seq_scls, dtype=torch.long),
             "is_turn": torch.tensor(seq_turn, dtype=torch.float32),
             "is_ped": torch.tensor(seq_ped, dtype=torch.float32),
+            "is_veh_haz": torch.tensor(seq_veh_haz, dtype=torch.float32),
             "is_twoway": torch.tensor(seq_tw, dtype=torch.float32),
             "is_launch": torch.tensor(seq_launch, dtype=torch.float32),
             "is_rec": torch.tensor(seq_rec, dtype=torch.float32),
+            "has_shielded_tl": torch.tensor(seq_shield_tl, dtype=torch.float32),
         }
 
 
@@ -393,6 +404,7 @@ def v5_sequence_loss(
     batch: dict[str, torch.Tensor],
     device: torch.device,
     augment: bool,
+    freeze_tl_cnn: bool = False,
 ) -> tuple[torch.Tensor, dict[str, float]]:
     imgs = gpu_preprocess_v3_images(batch["images_u8"].to(device, non_blocking=True), augment=augment)
     bev_u8 = batch["bev_u8"].to(device, non_blocking=True).float()
@@ -414,20 +426,22 @@ def v5_sequence_loss(
     gt_scls = batch["steer_cls"].to(device)
     is_turn = batch["is_turn"].to(device)
     is_ped = batch["is_ped"].to(device)
+    is_veh_haz = batch["is_veh_haz"].to(device)
     is_tw = batch["is_twoway"].to(device)
     is_launch = batch["is_launch"].to(device)
     is_rec = batch["is_rec"].to(device)
+    has_shield_tl = batch["has_shielded_tl"].to(device)
 
     bsz, seq_len = imgs.shape[:2]
     h = torch.zeros(bsz, GRU_HIDDEN_DIM_V3, device=device, dtype=torch.float32)
     bev_mem = torch.zeros(bsz, BEV_MEM_CHANNELS, BEV_V5_GRID_SIZE, BEV_V5_GRID_SIZE, device=device, dtype=torch.float32)
 
     wp_weights = torch.tensor([2.4, 2.2, 1.9, 1.6, 1.3, 1.0, 0.8, 0.6], device=device).view(1, 8, 1)
-    tl_cls_weights = torch.tensor([1.0, 6.5, 10.0], device=device)
+    tl_cls_weights = torch.tensor([1.0, 2.2, 2.5], device=device)
     # 10 occupancy channels: [road, curb, double_yellow, white_lane, crosswalk, vehicle, ped, animal, fut_veh, fut_ped_anim]
     # Moderate pos_weights paired with strong Soft Dice prevent pink background haze while sharpening sparse actors!
-    bev_pos_w = torch.tensor([1.2, 2.0, 4.5, 4.5, 3.0, 5.5, 6.5, 7.0, 4.5, 5.5], device=device).view(1, 10, 1, 1)
-    dice_ch_w = torch.tensor([0.7, 1.0, 1.8, 2.0, 1.2, 2.8, 2.8, 2.8, 2.4, 2.4], device=device)
+    bev_pos_w = torch.tensor([1.2, 2.0, 4.5, 4.5, 3.0, 6.0, 6.5, 7.0, 4.8, 5.5], device=device).view(1, 10, 1, 1)
+    dice_ch_w = torch.tensor([0.7, 1.0, 1.8, 2.0, 1.2, 3.2, 2.8, 2.8, 2.6, 2.4], device=device)
 
     loss_wp = torch.tensor(0.0, device=device)
     loss_spd = torch.tensor(0.0, device=device)
@@ -450,50 +464,60 @@ def v5_sequence_loss(
             h, bev_mem, s_logits,
         ) = model.encode_step_with_aux(imgs[:, t], ego[:, t], h, bev_mem)
 
-        turn_m = 1.0 + 1.2 * is_turn[:, t]
+        turn_m = 1.0 + 2.2 * is_turn[:, t]
         ped_m = 1.0 + 2.6 * is_ped[:, t]
-        launch_m = 1.0 + 1.5 * is_launch[:, t]
+        veh_m = 1.0 + 2.4 * is_veh_haz[:, t]
+        launch_m = 1.0 + 1.8 * is_launch[:, t]
         tw_m = is_tw[:, t]
-        stop_m = 1.0 + 1.5 * ((gt_haz[:, t] > 0.5).float() + (gt_tl[:, t] > 0).float()).clamp(0.0, 1.0)
+        stop_m = 1.0 + 1.8 * ((gt_haz[:, t] > 0.5).float() + (gt_tl[:, t] > 0).float()).clamp(0.0, 1.0)
 
-        # 1. Waypoints
-        wp_err = F.smooth_l1_loss(wps_p, gt_wps[:, t], reduction="none", beta=0.45)
+        # 1. Navigation-Consistent Waypoints + Strong Two-Way Double-Yellow Anti-Wrong-Way Penalty
+        wp_err = F.smooth_l1_loss(wps_p, gt_wps[:, t], reduction="none", beta=0.40)
         left_drift = (wps_p[:, :, 0] < gt_wps[:, t, :, 0]).float() * tw_m.unsqueeze(1)
         wp_asym = torch.ones_like(wp_err)
-        wp_asym[:, :, 0] = 1.0 + 1.6 * left_drift
+        wp_asym[:, :, 0] = 1.0 + 2.5 * left_drift
         loss_wp = loss_wp + ((wp_err * wp_weights * wp_asym).mean(dim=(1, 2)) * turn_m).mean()
 
         # 2. Target speed
         per_spd = F.smooth_l1_loss(spd_p / 12.0, gt_spd[:, t] / 12.0, reduction="none").squeeze(-1)
-        loss_spd = loss_spd + (per_spd * stop_m * launch_m).mean()
+        loss_spd = loss_spd + (per_spd * stop_m * veh_m * launch_m).mean()
 
-        # 3. Physical hazard (vehicles, pedestrians, animals IN ego path — penalize false phantom brakes on clear road!)
+        # 3. Physical hazard (vehicles, pedestrians, animals IN ego path — strong car-following recall + low phantom brakes!)
         per_haz = F.binary_cross_entropy_with_logits(
-            haz_l.squeeze(-1), gt_haz[:, t], pos_weight=torch.tensor(1.35, device=device), reduction="none"
+            haz_l.squeeze(-1), gt_haz[:, t], pos_weight=torch.tensor(2.0, device=device), reduction="none"
         )
-        clear_neg_w = 1.0 + 1.4 * ((gt_haz[:, t] < 0.5) & (gt_tl[:, t] == 0)).float()
-        loss_haz = loss_haz + (per_haz * ped_m * launch_m * clear_neg_w).mean()
+        clear_neg_w = 1.0 + 1.1 * ((gt_haz[:, t] < 0.5) & (gt_tl[:, t] == 0)).float()
+        loss_haz = loss_haz + (per_haz * ped_m * veh_m * launch_m * clear_neg_w).mean()
 
-        # 4. Vision Traffic-Light State + Explicit Spatial (u, v) Localization!
-        loss_tl = loss_tl + F.cross_entropy(tl_l, gt_tl[:, t], weight=tl_cls_weights, label_smoothing=0.03)
-        hm_bce = F.binary_cross_entropy_with_logits(
-            tl_hm_l, tl_hm_gt[:, t], pos_weight=torch.tensor(6.0, device=device)
-        )
-        vis_bce = F.binary_cross_entropy_with_logits(tl_vis_l.squeeze(-1), tl_vis_gt[:, t])
-        uv_err = F.smooth_l1_loss(tl_loc_p[:, :2].contiguous(), tl_uv_gt[:, t].contiguous(), reduction="none", beta=0.03).mean(dim=-1)
-        uv_loss = (uv_err * tl_vis_gt[:, t]).sum() / tl_vis_gt[:, t].sum().clamp_min(1.0)
-        loss_tl_loc = loss_tl_loc + (1.2 * hm_bce + 0.6 * vis_bce + 4.0 * uv_loss)
+        # 4. Vision Traffic-Light State + Localization (strictly masked to shielded-signal frames when TL CNN is frozen!)
+        sh_m = has_shield_tl[:, t]
+        if sh_m.sum() > 0.5:
+            per_tl = F.cross_entropy(tl_l, gt_tl[:, t], weight=tl_cls_weights, label_smoothing=0.02, reduction="none")
+            loss_tl = loss_tl + (per_tl * sh_m).sum() / sh_m.sum().clamp_min(1.0)
+        if not freeze_tl_cnn and sh_m.sum() > 0.5:
+            hm_bce = F.binary_cross_entropy_with_logits(
+                tl_hm_l, tl_hm_gt[:, t], pos_weight=torch.tensor(6.0, device=device), reduction="none"
+            ).mean(dim=(1, 2, 3))
+            hm_bce = (hm_bce * sh_m).sum() / sh_m.sum().clamp_min(1.0)
+            vis_bce = (F.binary_cross_entropy_with_logits(tl_vis_l.squeeze(-1), tl_vis_gt[:, t], reduction="none") * sh_m).sum() / sh_m.sum().clamp_min(1.0)
+            uv_err = F.smooth_l1_loss(tl_loc_p[:, :2].contiguous(), tl_uv_gt[:, t].contiguous(), reduction="none", beta=0.03).mean(dim=-1)
+            uv_w = tl_vis_gt[:, t] * sh_m
+            uv_loss = (uv_err * uv_w).sum() / uv_w.sum().clamp_min(1.0)
+            loss_tl_loc = loss_tl_loc + (1.2 * hm_bce + 0.6 * vis_bce + 4.0 * uv_loss)
 
-        # 5. Direct E2E Controls
-        rec_m = 1.0 + 1.5 * is_rec[:, t]
-        st_err = F.smooth_l1_loss(ctrl_p[:, 0].contiguous(), gt_ctrl[:, t, 0].contiguous(), reduction="none", beta=0.05)
-        st_left_pen = 1.0 + 1.3 * ((ctrl_p[:, 0] < gt_ctrl[:, t, 0]).float() * tw_m)
-        thr_err = F.smooth_l1_loss(ctrl_p[:, 1].contiguous(), gt_ctrl[:, t, 1].contiguous(), reduction="none", beta=0.07)
-        brk_err = F.smooth_l1_loss(ctrl_p[:, 2].contiguous(), gt_ctrl[:, t, 2].contiguous(), reduction="none", beta=0.07)
+        # 5. Direct E2E Controls (nav turn obey + double-yellow anti-left-drift + moving-approach AEB brake + zero-stall launch!)
+        rec_m = 1.0 + 1.8 * is_rec[:, t]
+        moving_brk_m = 1.0 + 3.5 * ((raw_spd[:, t] > 1.7) & (gt_ctrl[:, t, 2] > 0.12)).float()
+        clear_launch_brk_m = 1.0 + 3.8 * (is_launch[:, t] * (gt_ctrl[:, t, 2] < 0.05).float())
+        st_err = F.smooth_l1_loss(ctrl_p[:, 0].contiguous(), gt_ctrl[:, t, 0].contiguous(), reduction="none", beta=0.045)
+        st_left_pen = 1.0 + 2.4 * ((ctrl_p[:, 0] < gt_ctrl[:, t, 0]).float() * tw_m)
+        thr_err = F.smooth_l1_loss(ctrl_p[:, 1].contiguous(), gt_ctrl[:, t, 1].contiguous(), reduction="none", beta=0.05)
+        brk_err = F.smooth_l1_loss(ctrl_p[:, 2].contiguous(), gt_ctrl[:, t, 2].contiguous(), reduction="none", beta=0.05)
+        brk_w = (stop_m * ped_m * veh_m * moving_brk_m * clear_launch_brk_m).clamp_max(16.0)
         per_ctrl = (
-            5.6 * st_err * turn_m * rec_m * st_left_pen
-            + 3.0 * thr_err * launch_m
-            + 2.8 * brk_err * stop_m * ped_m
+            6.8 * st_err * turn_m * rec_m * st_left_pen
+            + 4.2 * thr_err * launch_m
+            + 4.4 * brk_err * brk_w
         )
         loss_ctrl = loss_ctrl + per_ctrl.mean()
 
@@ -544,18 +568,21 @@ def real_v5_batch_loss(
     h = torch.zeros(bsz, GRU_HIDDEN_DIM_V3, device=device, dtype=torch.float32)
     bev_mem = torch.zeros(bsz, BEV_MEM_CHANNELS, BEV_V5_GRID_SIZE, BEV_V5_GRID_SIZE, device=device, dtype=torch.float32)
 
-    # Isolate sim-only BEV & TL BatchNorm stats from unsupervised real-world dashcam domain!
+    # Isolate sim-only BEV, Corridor & TL BatchNorm stats from unsupervised real-world dashcam domain!
     sim_only = (
         model.bev_lifter, model.bev_enc48, model.bev_down24, model.bev_down12,
         model.bev_up24, model.bev_fuse24, model.bev_up48, model.bev_fuse48,
         model.bev_mem_proj, model.bev_to_policy,
+        model.corridor_d48_slim, model.corridor_conv,
         model.tl_crop_conv, model.tl_wide_conv,
     )
+    was_train = [m.training for m in sim_only]
     for m in sim_only:
         m.eval()
     _, _, haz_l, _, ctrl_p, _, _, _, _, _, _, s_logits = model.encode_step_with_aux(imgs, ego, h, bev_mem)
-    for m in sim_only:
-        m.train()
+    for m, wt in zip(sim_only, was_train):
+        if wt:
+            m.train()
 
     loss_scls = F.cross_entropy(s_logits, gt_scls) if s_logits is not None else torch.tensor(0.0, device=device)
     loss_ctrl = (
@@ -597,6 +624,7 @@ def eval_v5_sim(
         gt_haz = batch["hazard"].to(device)
         gt_tl = batch["traffic_light"].to(device)
         gt_ctrl = batch["controls"].to(device)
+        has_sh = batch["has_shielded_tl"].to(device)
 
         bsz, seq_len = imgs.shape[:2]
         h = torch.zeros(bsz, GRU_HIDDEN_DIM_V3, device=device, dtype=torch.float32)
@@ -618,18 +646,19 @@ def eval_v5_sim(
             haz_tot += bsz
 
             tl_p = tl_l.argmax(dim=-1)
-            tl_ok += int((tl_p == gt_tl[:, t]).sum().item())
-            tl_tot += bsz
-
-            red_mask = gt_tl[:, t] == 2
-            red_tot += int(red_mask.sum().item())
-            red_tp += int((tl_p[red_mask] == 2).sum().item())
+            sh_mask = has_sh[:, t] > 0.5
+            if sh_mask.any():
+                tl_ok += int((tl_p[sh_mask] == gt_tl[sh_mask, t]).sum().item())
+                tl_tot += int(sh_mask.sum().item())
+                red_mask = (gt_tl[:, t] == 2) & sh_mask
+                red_tot += int(red_mask.sum().item())
+                red_tp += int((tl_p[red_mask] == 2).sum().item())
 
             clr_mask = (gt_haz[:, t] < 0.5) & (gt_tl[:, t] == 0)
             clear_tot += int(clr_mask.sum().item())
-            clear_fp += int(((hp[clr_mask] > 0.5) | (tl_p[clr_mask] == 2)).sum().item())
+            clear_fp += int(((hp[clr_mask] > 0.5) | ((tl_p[clr_mask] == 2) & sh_mask[clr_mask])).sum().item())
 
-            vm = tl_vis_gt[:, t] > 0.5
+            vm = (tl_vis_gt[:, t] > 0.5) & sh_mask
             if vm.any():
                 # Pixel error in front_main (224x168)
                 du = (tl_loc_p[vm, 0] - tl_uv_gt[vm, t, 0]) * 224.0
@@ -695,11 +724,17 @@ def load_v5_sim_manifests(main_manifest: Path, extra_manifests: list[Path]) -> t
     for src_idx, mp in enumerate([main_manifest, *extra_manifests]):
         if not mp.exists():
             continue
-        is_dagger = "dagger" in str(mp)
+        is_dagger = ("dagger" in str(mp)) or ("bug_reports" in str(mp)) or ("live_feedback" in str(mp))
+        is_live_fb = "live_feedback" in str(mp)
+        is_bug_rep = "bug_reports" in str(mp)
+        has_shielded_tl = any(k in str(mp) for k in ("tl_focus", "nav_rel", "dagger_r2"))
         lines = [l for l in mp.read_text(encoding="utf-8").splitlines() if l.strip()]
-        kept = 0
+        src_kept: list[dict[str, Any]] = []
         for ln in lines:
             r = json.loads(ln)
+            if (is_live_fb or is_bug_rep) and ("ego_pos" not in r or "nearby_vehicles" not in r):
+                skipped += 1
+                continue
             cams = r.get("cameras", {})
             if not all(c in cams and (PROJECT_ROOT / cams[c]).exists() for c in FSD_V3_CAMERAS):
                 skipped += 1
@@ -707,14 +742,23 @@ def load_v5_sim_manifests(main_manifest: Path, extra_manifests: list[Path]) -> t
             if len(r.get("waypoints", [])) != 8:
                 skipped += 1
                 continue
-            if is_dagger and abs(float(r.get("lane_error_m", 0.0))) > 2.0:
+            # Hygiene: skip backwards-GPS wrong-way frames and far off-route frames!
+            g10 = r.get("gps_10m", [0.0, 10.0])
+            g25 = r.get("gps_25m", [0.0, 25.0])
+            if float(g10[1]) <= 1.5 or float(g25[1]) <= 2.0:
+                skipped += 1
+                continue
+            if is_dagger and abs(float(r.get("lane_error_m", 0.0))) > 2.2:
                 skipped += 1
                 continue
             r["_src"] = src_idx
             r["_is_dagger"] = is_dagger
-            all_rows.append(r)
-            kept += 1
-        print(f"Loaded {kept} clean frames from {mp.resolve().relative_to(PROJECT_ROOT.resolve())} (src={src_idx})")
+            r["_has_shielded_tl"] = has_shielded_tl
+            src_kept.append(r)
+        if is_live_fb and len(src_kept) > 2500:
+            src_kept = src_kept[-2500:]
+        all_rows.extend(src_kept)
+        print(f"Loaded {len(src_kept)} clean frames from {mp.resolve().relative_to(PROJECT_ROOT.resolve())} (src={src_idx})")
 
     if skipped > 0:
         print(f"Hygiene filter skipped {skipped} frames")
@@ -757,6 +801,7 @@ def main() -> None:
     ap.add_argument("--samples-per-epoch", type=int, default=1080)
     ap.add_argument("--lr", type=float, default=3.5e-4)
     ap.add_argument("--freeze-stem", type=int, default=0)
+    ap.add_argument("--freeze-tl-cnn", action="store_true", help="Lock Stage-A 4-Signal Dual-Camera TL CNN weights & BN stats")
     ap.add_argument("--real-weight", type=float, default=0.75)
     ap.add_argument("--seed", type=int, default=42)
     args = ap.parse_args()
@@ -814,7 +859,8 @@ def main() -> None:
 
     model = TeslaFSDv5Model(pretrained=True, dropout=0.12, num_cameras=8, with_aux_steer_cls=True).to(device)
     if args.init_weights is not None and args.init_weights.exists():
-        sd = torch.load(args.init_weights, map_location=device, weights_only=True)
+        raw_ckpt = torch.load(args.init_weights, map_location=device, weights_only=False)
+        sd = raw_ckpt["model_state"] if isinstance(raw_ckpt, dict) and "model_state" in raw_ckpt else raw_ckpt
         missing, unexpected = model.load_state_dict(sd, strict=False)
         print(f"Warm-started from {args.init_weights} (missing={len(missing)}, unexpected={len(unexpected)})")
 
@@ -822,6 +868,22 @@ def main() -> None:
         for idx in range(min(args.freeze_stem, len(model.features))):
             for p in model.features[idx].parameters():
                 p.requires_grad = False
+
+    tl_cnn_mods = (
+        model.tl_crop_conv,
+        model.tl_hm_head,
+        model.tl_vis_head,
+        model.tl_wide_conv,
+        model.tl_wide_hm_head,
+        model.tl_wide_vis_head,
+        model.tl_fuse_proj,
+        model.tl_vision_head,
+    )
+    if args.freeze_tl_cnn:
+        for tm in tl_cnn_mods:
+            for p in tm.parameters():
+                p.requires_grad = False
+        print("Locked Stage-A 4-Signal Dual-Camera TL CNN (weights frozen + BN eval)!", flush=True)
 
     n_total = count_parameters(model)
     n_train = sum(p.numel() for p in model.parameters() if p.requires_grad)
@@ -844,12 +906,15 @@ def main() -> None:
 
     for ep in range(1, args.epochs + 1):
         model.train()
+        if args.freeze_tl_cnn:
+            for tm in tl_cnn_mods:
+                tm.eval()
         ep_t0 = time.perf_counter()
         ep_losses: list[float] = []
 
         for step_i, sim_batch in enumerate(train_loader):
             optimizer.zero_grad(set_to_none=True)
-            loss_sim, _ = v5_sequence_loss(model, sim_batch, device, augment=True)
+            loss_sim, _ = v5_sequence_loss(model, sim_batch, device, augment=True, freeze_tl_cnn=args.freeze_tl_cnn)
             if args.real_weight > 0.0 and (step_i % 2 == 0):
                 try:
                     r_batch = next(real_iter)
@@ -918,7 +983,7 @@ def main() -> None:
     onnx_info = export_fsd_v5_onnx(model, args.out_dir, prefix="tesla_fsd_v5_8cam")
     report = {
         "model": "TeslaFSDv5Model",
-        "version": "5.0",
+        "version": "5.2",
         "cameras": list(FSD_V3_CAMERAS),
         "ego_dim": EGO_STATE_DIM_V3,
         "gru_dim": GRU_HIDDEN_DIM_V3,

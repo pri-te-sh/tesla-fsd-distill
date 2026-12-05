@@ -136,6 +136,8 @@ var _cli_dagger_v4: bool = false
 var _cli_collect_v5: bool = false
 var _cli_dagger_v5: bool = false
 var _cli_collect_tl_focus: bool = false
+var _cli_collect_nav_rel: bool = false
+var _cli_dagger_v5_2: bool = false
 var _cli_twoway_idx: int = 0
 var _cli_last_rotate_frame: int = -1
 var _cli_r2_stuck_t: float = 0.0
@@ -154,6 +156,7 @@ var _cli_eval_ow_dep: int = 0
 var _cli_eval_tw_samples: int = 0
 var _cli_eval_tw_err_sum: float = 0.0
 var _cli_eval_tw_dep: int = 0
+var _cli_eval_ww_samples: int = 0
 var _cli_eval_next_light_mi: float = 0.70
 var _cli_eval_rev_triggers: int = 0
 var _cli_eval_was_rev: bool = false
@@ -258,6 +261,7 @@ var auto_rescue_reason: String = ""
 var _stuck_clear_t: float = 0.0
 var _stuck_any_t: float = 0.0
 var _off_route_t: float = 0.0
+var _wrong_way_t: float = 0.0
 var _rescue_elapsed_t: float = 0.0
 var _rescue_wedged_t: float = 0.0
 var _rescue_cooldown_t: float = 0.0
@@ -285,6 +289,7 @@ var mistake_counts: Dictionary = {
 	"red_light": 0,
 	"stuck": 0,
 	"off_route": 0,
+	"wrong_way": 0,
 }
 var improved_counts: Dictionary = {
 	"pedestrian": 0,
@@ -301,6 +306,7 @@ var _pen_ped_cd: float = 0.0
 var _pen_car_cd: float = 0.0
 var _pen_curb_cd: float = 0.0
 var _pen_red_cd: float = 0.0
+var _pen_ww_cd: float = 0.0
 var _curb_off_t: float = 0.0
 var _rew_ped_cd: float = 0.0
 var _rew_red_cd: float = 0.0
@@ -925,6 +931,59 @@ func _parse_cli_automation_args() -> void:
 						_pending_dest_node = int(sp_v3["dst_node_id"])
 						_pending_dest_name = str(sp_v3["dst_name"])
 				print("[FSD-v3-COLLECT] Starting clean FSD v3.0 8-cam + 14-dim map + signal collection target=%d -> %s" % [_cli_collect_target, _fsd_v2_dir])
+		elif arg.begins_with("--collect-nav-rel="):
+			_cli_collect_target = int(arg.split("=")[1])
+			if _cli_collect_target > 0:
+				_cli_collect_nav_rel = true
+				_cli_collect_v5 = true
+				_cli_collect_v4 = true
+				_cli_collect_v3 = true
+				Engine.time_scale = 2.0
+				expert_enabled = true
+				expert.dagger_noise_enabled = true
+				recording_enabled = true
+				autopilot_status = "FSD v5.2 NAV + RELIABILITY COLLECT"
+				var proj_nr: String = ProjectSettings.globalize_path("res://")
+				_fsd_v2_dir = proj_nr.path_join("../../data/godot_fsd_v5_nav_rel").simplify_path()
+				DirAccess.make_dir_recursive_absolute(_fsd_v2_dir.path_join("frames"))
+				if world_ref != null and world_ref.get("graph") != null:
+					var g_nr: ManhattanGraph = world_ref.get("graph")
+					var sp_nr: Dictionary = g_nr.get_spawn_transform_for_route("empire_state", "herald_sq")
+					if sp_nr.has("transform"):
+						_pending_teleport_xform = sp_nr["transform"]
+						_pending_custom_teleport = true
+						_post_teleport_skip = 6
+					if sp_nr.has("dst_node_id"):
+						_pending_dest_node = int(sp_nr["dst_node_id"])
+						_pending_dest_name = str(sp_nr["dst_name"])
+				print("[FSD-v5.2-COLLECT] Starting Nav+Reliability+Traffic+TwoWay collection target=%d -> %s" % [_cli_collect_target, _fsd_v2_dir])
+		elif arg.begins_with("--dagger-v5-2="):
+			_cli_collect_target = int(arg.split("=")[1])
+			if _cli_collect_target > 0:
+				_cli_dagger_v5_2 = true
+				_cli_dagger_v5 = true
+				_cli_dagger_v4 = true
+				_cli_dagger_v3 = true
+				_cli_dagger_r2 = true
+				Engine.time_scale = 1.5
+				autopilot_enabled = true
+				_ap_reset_hidden = true
+				recording_enabled = true
+				autopilot_status = "FSD v5.2 STUDENT DAGGER"
+				var proj_dv52: String = ProjectSettings.globalize_path("res://")
+				_fsd_v2_dir = proj_dv52.path_join("../../data/godot_fsd_v5_dagger_r2").simplify_path()
+				DirAccess.make_dir_recursive_absolute(_fsd_v2_dir.path_join("frames"))
+				if world_ref != null and world_ref.get("graph") != null:
+					var g_dv52: ManhattanGraph = world_ref.get("graph")
+					var sp_dv52: Dictionary = g_dv52.get_spawn_transform_for_route("bryant_park", "grand_central")
+					if sp_dv52.has("transform"):
+						_pending_teleport_xform = sp_dv52["transform"]
+						_pending_custom_teleport = true
+						_post_teleport_skip = 6
+					if sp_dv52.has("dst_node_id"):
+						_pending_dest_node = int(sp_dv52["dst_node_id"])
+						_pending_dest_name = str(sp_dv52["dst_name"])
+				print("[FSD-v5.2-DAGGER] Pure Neural v5.2 Student DAgger target=%d -> %s" % [_cli_collect_target, _fsd_v2_dir])
 		elif arg.begins_with("--collect-tl-focus="):
 			_cli_collect_target = int(arg.split("=")[1])
 			if _cli_collect_target > 0:
@@ -2350,7 +2409,11 @@ func _record_fsd_v2_snapshot() -> void:
 	recorded_frames += 1
 	var fid: String = "%s_s%02d_f%05d" % [_rec_run_id, _cli_collect_seq_id, recorded_frames]
 	var cam_rel_paths: Dictionary = {}
-	var rel_root: String = "data/godot_fsd_v5_tl_focus" if _cli_collect_tl_focus else ("data/godot_fsd_v5_dagger" if _cli_dagger_v5 else ("data/godot_fsd_v5_midtown" if _cli_collect_v5 else ("data/godot_fsd_v4_dagger" if _cli_dagger_v4 else ("data/godot_fsd_v4_midtown" if _cli_collect_v4 else ("data/godot_fsd_v3_dagger" if _cli_dagger_v3 else ("data/godot_fsd_v3_midtown" if _cli_collect_v3 else ("data/godot_fsd_v2_3_twoway" if _cli_collect_twoway else ("data/godot_fsd_v2_3_r2" if _cli_dagger_r2 else "data/godot_fsd_v2_3_midtown"))))))))
+	var rel_root: String = "data/godot_fsd_v5_nav_rel" if _cli_collect_nav_rel else ("data/godot_fsd_v5_dagger_r2" if _cli_dagger_v5_2 else ("data/godot_fsd_v5_tl_focus" if _cli_collect_tl_focus else ("data/godot_fsd_v5_dagger" if _cli_dagger_v5 else ("data/godot_fsd_v5_midtown" if _cli_collect_v5 else ("data/godot_fsd_v4_dagger" if _cli_dagger_v4 else ("data/godot_fsd_v4_midtown" if _cli_collect_v4 else ("data/godot_fsd_v3_dagger" if _cli_dagger_v3 else ("data/godot_fsd_v3_midtown" if _cli_collect_v3 else ("data/godot_fsd_v2_3_twoway" if _cli_collect_twoway else ("data/godot_fsd_v2_3_r2" if _cli_dagger_r2 else "data/godot_fsd_v2_3_midtown"))))))))))
+	# Guard: never record backwards-facing GPS frames during collection/DAgger!
+	var rec_g10: Array = _last_expert_info.get("gps_10m", [0.0, 10.0])
+	if float(rec_g10[1]) <= 1.2:
+		return
 
 	for cname in FSD_CAMERAS:
 		var vp: SubViewport = cam_viewports[cname]
@@ -2463,6 +2526,8 @@ func _step_closed_loop_eval(delta: float) -> void:
 			_cli_eval_samples += 1
 			if lane_err > 0.95:
 				_cli_eval_lane_dep_samples += 1
+			if expert.is_going_wrong_way():
+				_cli_eval_ww_samples += 1
 			# Classify current road segment as one-way vs two-way double-yellow!
 			var cur_tw: bool = false
 			if world_ref != null and world_ref.get("graph") != null and not expert.nav_edge_ids.is_empty():
@@ -2535,6 +2600,8 @@ func _step_closed_loop_eval(delta: float) -> void:
 			"twoway_samples": _cli_eval_tw_samples,
 			"twoway_mean_lane_error_m": snappedf(tw_err, 0.01),
 			"twoway_departure_pct": snappedf(tw_dep_pct, 0.1),
+			"wrong_way_samples": _cli_eval_ww_samples,
+			"wrong_way_pct": snappedf(100.0 * float(_cli_eval_ww_samples) / maxf(1.0, float(_cli_eval_samples)), 0.1),
 			"min_obstacle_clearance_m": snappedf(_cli_eval_min_obs_m, 0.01),
 			"min_pedestrian_clearance_m": snappedf(_cli_eval_min_ped_m, 0.01),
 			"pedestrian_yield_events": _cli_eval_ped_yields,
@@ -2578,6 +2645,9 @@ func _capture_bug_frame_sample() -> Dictionary:
 		return {}
 	var lane_err_cur: float = absf(float(_last_expert_info.get("lane_error_m", 0.0)))
 	if lane_err_cur > 2.2:
+		return {}
+	var bug_g10: Array = _last_expert_info.get("gps_10m", [0.0, 10.0])
+	if float(bug_g10[1]) <= 1.2:
 		return {}
 	var wps_arr: Array = []
 	var wps_src: Variant = _last_expert_info.get("waypoints_ego", _last_expert_info.get("waypoints", []))
@@ -2895,11 +2965,20 @@ func _step_auto_rescue_watchdog(delta: float) -> void:
 		else:
 			_off_route_t = maxf(0.0, _off_route_t - delta * 2.0)
 
+		# 4. Sustained wrong-way / double-yellow oncoming intrusion
+		var is_ww: bool = expert != null and expert.is_going_wrong_way() and speed_kmh > 4.0
+		if is_ww:
+			_wrong_way_t += delta
+		else:
+			_wrong_way_t = maxf(0.0, _wrong_way_t - delta * 2.0)
+
 		var trigger_reason: String = ""
 		if _stuck_clear_t >= 3.2:
 			trigger_reason = "auto_stuck_phantom_brake"
 		elif _stuck_any_t >= 5.0:
 			trigger_reason = "auto_stuck_deadlock"
+		elif _wrong_way_t >= 1.8:
+			trigger_reason = "auto_wrong_way_recovery"
 		elif _off_route_t >= 2.2:
 			trigger_reason = "auto_off_route_recovery"
 
@@ -2907,12 +2986,15 @@ func _step_auto_rescue_watchdog(delta: float) -> void:
 			_stuck_clear_t = 0.0
 			_stuck_any_t = 0.0
 			_off_route_t = 0.0
+			_wrong_way_t = 0.0
 			_rescue_elapsed_t = 0.0
 			_rescue_wedged_t = 0.0
 			auto_teacher_rescue_active = true
 			auto_rescue_count += 1
 			auto_rescue_reason = trigger_reason
-			if trigger_reason == "auto_off_route_recovery":
+			if trigger_reason == "auto_wrong_way_recovery":
+				_record_mistake_penalty("wrong_way", 50, 4.5, "WRONG-WAY / DOUBLE-YELLOW INTRUSION!", false)
+			elif trigger_reason == "auto_off_route_recovery":
 				_record_mistake_penalty("off_route", 30, 3.4, "OFF-ROUTE / MISSED TURN", false)
 			else:
 				_record_mistake_penalty("stuck", 25, 3.2, "STUCK / PHANTOM BRAKE", false)
@@ -3173,6 +3255,7 @@ func _step_mistake_scorer(delta: float) -> void:
 	if _pen_car_cd > 0.0: _pen_car_cd = maxf(0.0, _pen_car_cd - delta)
 	if _pen_curb_cd > 0.0: _pen_curb_cd = maxf(0.0, _pen_curb_cd - delta)
 	if _pen_red_cd > 0.0: _pen_red_cd = maxf(0.0, _pen_red_cd - delta)
+	if _pen_ww_cd > 0.0: _pen_ww_cd = maxf(0.0, _pen_ww_cd - delta)
 	if _rew_ped_cd > 0.0: _rew_ped_cd = maxf(0.0, _rew_ped_cd - delta)
 	if _rew_red_cd > 0.0: _rew_red_cd = maxf(0.0, _rew_red_cd - delta)
 
